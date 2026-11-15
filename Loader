@@ -1,1 +1,1 @@
-loadstring(game:HttpGet("https://vss.pandauth.com/kv/8c2b1badd33f2315"))()
+loadstring(game:HttpGet("https://vault.pandauth.com/vss/e17bb0d1aa0be271"))()
