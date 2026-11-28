@@ -1174,8 +1174,8 @@ local function OpenClose()
 
   local Close_ImageButton = Custom:Create("ImageButton", {
     Name = "DynticToggleButton",
-    BackgroundColor3 = Color3.fromRGB(7, 12, 24),
-    BackgroundTransparency = 0.05,
+    BackgroundColor3 = Color3.fromRGB(10, 16, 30),
+    BackgroundTransparency = 0.08,
     BorderSizePixel = 0,
     Position = UDim2.new(0.08, 0, 0.12, 0),
     Size = UDim2.new(0, 48, 0, 48),
@@ -1194,13 +1194,6 @@ local function OpenClose()
   Custom:Create("UICorner", {
     Name = "MainCorner",
     CornerRadius = UDim.new(0, 12),
-  }, Close_ImageButton)
-
-  local btnStroke = Custom:Create("UIStroke", {
-    Color = Color3.fromRGB(78, 148, 255),
-    Thickness = 1.5,
-    Transparency = 0.25,
-    ApplyStrokeMode = Enum.ApplyStrokeMode.Border
   }, Close_ImageButton)
 
   local buttonScale = Custom:Create("UIScale", {
@@ -1224,6 +1217,9 @@ local function OpenClose()
   }, LogoImage)
 
   local initAsset, initCustom = ensureDynticUiLogo(function(loadedId)
+    if Close_ImageButton and Close_ImageButton.Parent then
+      Close_ImageButton.BackgroundTransparency = 1
+    end
     if LogoImage and LogoImage.Parent then
       LogoImage.Image = loadedId
       LogoImage.Size = UDim2.new(1, 0, 1, 0)
@@ -1232,21 +1228,21 @@ local function OpenClose()
   end)
   LogoImage.Image = initAsset
   if initCustom then
+    Close_ImageButton.BackgroundTransparency = 1
     LogoImage.Size = UDim2.new(1, 0, 1, 0)
     LogoImage.ImageColor3 = Color3.fromRGB(255, 255, 255)
   else
+    Close_ImageButton.BackgroundTransparency = 0.08
     LogoImage.Size = UDim2.new(0, 24, 0, 24)
-    LogoImage.ImageColor3 = Color3.fromRGB(160, 204, 255)
+    LogoImage.ImageColor3 = Color3.fromRGB(210, 224, 245)
   end
 
   local hoverInfo = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
   Close_ImageButton.MouseEnter:Connect(function()
     TweenService:Create(buttonScale, hoverInfo, { Scale = 1.06 }):Play()
-    TweenService:Create(btnStroke, hoverInfo, { Transparency = 0.05 }):Play()
   end)
   Close_ImageButton.MouseLeave:Connect(function()
     TweenService:Create(buttonScale, hoverInfo, { Scale = 1 }):Play()
-    TweenService:Create(btnStroke, hoverInfo, { Transparency = 0.25 }):Play()
   end)
   Close_ImageButton.MouseButton1Down:Connect(function()
     TweenService:Create(buttonScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 0.94 }):Play()
@@ -1706,18 +1702,11 @@ function Speed_Library:CreateWindow(Config)
     AnchorPoint = Vector2.new(0, 0.5),
     Position = UDim2.new(0, 10, 0.5, 0),
     Size = UDim2.new(0, 22, 0, 22),
-    BackgroundColor3 = Color3.fromRGB(9, 16, 34),
+    BackgroundTransparency = 1,
     BorderSizePixel = 0,
     ClipsDescendants = true,
     Name = "TopLogo"
   }, Top)
-  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, TopLogo)
-  Custom:Create("UIStroke", {
-    Color = Color3.fromRGB(82, 148, 255),
-    Thickness = 1,
-    Transparency = 0.45,
-    ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-  }, TopLogo)
 
   local TopLogoImg = Custom:Create("ImageLabel", {
     AnchorPoint = Vector2.new(0.5, 0.5),
@@ -1727,6 +1716,7 @@ function Speed_Library:CreateWindow(Config)
     Name = "TopLogoImg"
   }, TopLogo)
   Custom:Create("UIAspectRatioConstraint", { AspectRatio = 1 }, TopLogoImg)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, TopLogoImg)
 
   local topAsset, topCustom = ensureDynticUiLogo(function(loadedId)
     if TopLogoImg and TopLogoImg.Parent then
@@ -1741,7 +1731,7 @@ function Speed_Library:CreateWindow(Config)
     TopLogoImg.ImageColor3 = Color3.fromRGB(255, 255, 255)
   else
     TopLogoImg.Size = UDim2.new(0, 14, 0, 14)
-    TopLogoImg.ImageColor3 = Color3.fromRGB(160, 204, 255)
+    TopLogoImg.ImageColor3 = Color3.fromRGB(210, 224, 245)
   end
 
   local TextLabel = Custom:Create("TextLabel", {
