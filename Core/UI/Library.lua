@@ -1,0 +1,3921 @@
+local Players = game:GetService("Players")
+local Player = Players.LocalPlayer
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+local TextService = game:GetService("TextService")
+
+local function GetSafeGuiParent()
+  if RunService:IsStudio() then
+    return Player:WaitForChild("PlayerGui")
+  end
+  if type(gethui) == "function" then
+    local ok, gui = pcall(gethui)
+    if ok and typeof(gui) == "Instance" then
+      return gui
+    end
+  end
+  if type(cloneref) == "function" then
+    local ok, gui = pcall(cloneref, game:GetService("CoreGui"))
+    if ok and typeof(gui) == "Instance" then
+      return gui
+    end
+  end
+  local ok, coreGui = pcall(function()
+    return game:GetService("CoreGui")
+  end)
+  if ok and coreGui then
+    return coreGui
+  end
+  return Player:WaitForChild("PlayerGui")
+end
+
+local function MeasureTextSize(text, textSize, font, maxWidth)
+  if type(text) ~= "string" or text == "" then
+    return Vector2.new(0, 0)
+  end
+  local width = math.max(10, maxWidth or 2000)
+  local ok, bounds = pcall(function()
+    return TextService:GetTextSize(text, textSize, font, Vector2.new(width, 2000))
+  end)
+  if ok and bounds then
+    return bounds
+  end
+  return nil
+end
+
+local function CountExplicitLines(text)
+  if type(text) ~= "string" or text == "" then
+    return 0
+  end
+  local lines = 1
+  for _ in string.gmatch(text, "\n") do
+    lines += 1
+  end
+  return lines
+end
+
+local function ResizeCardItem(itemFrame, titleLabel, contentLabel, opts)
+  local scale = (type(opts.uiScale) == "number" and opts.uiScale > 0) and opts.uiScale or 1
+  local widthOffset = opts.widthOffset or -100
+  local minContentH = opts.minContentHeight or 12
+  local contentGap = opts.contentGap or 0
+  local minFrameH = opts.minFrameHeight or 0
+  local extraHeight = opts.extraHeight or 0
+  local fallbackWidth = opts.fallbackWidth or 0
+
+  local rawX = contentLabel.AbsoluteSize.X / scale
+  if rawX <= 10 then
+    rawX = titleLabel.AbsoluteSize.X / scale
+  end
+  if rawX <= 10 then
+    rawX = fallbackWidth
+  end
+  if rawX > 10 and opts.onMeasuredWidth then
+    opts.onMeasuredWidth(rawX)
+  end
+
+  local titleText = titleLabel.Text or ""
+  local titleH = 13
+  if titleText ~= "" then
+    if rawX > 10 then
+      local bounds = MeasureTextSize(titleText, titleLabel.TextSize, titleLabel.Font, rawX)
+      if bounds then
+        titleH = math.max(13, bounds.Y)
+      end
+    else
+      titleH = math.max(13, 13 * CountExplicitLines(titleText))
+    end
+  end
+
+  local contentText = contentLabel.Text or ""
+  local contentH = minContentH
+  if contentText ~= "" then
+    if rawX > 10 then
+      local bounds = MeasureTextSize(contentText, contentLabel.TextSize, contentLabel.Font, rawX)
+      if bounds then
+        contentH = math.max(minContentH, bounds.Y)
+      end
+    else
+      contentH = math.max(minContentH, minContentH * CountExplicitLines(contentText))
+    end
+  elseif opts.hideWhenEmpty then
+    contentH = 0
+  end
+
+  local contentY = 10 + titleH + contentGap
+  local frameH
+  if opts.hideWhenEmpty and contentText == "" then
+    frameH = math.max(opts.emptyFrameHeight or minFrameH, 10 + titleH + 9, extraHeight)
+  else
+    frameH = math.max(minFrameH, contentY + contentH + 10, extraHeight)
+  end
+
+  local centerEmpty = (opts.centerTitleWhenEmpty and contentText == "" and titleH <= 13)
+  local titlePos = centerEmpty and UDim2.new(0, 10, 0.5, -7) or UDim2.new(0, 10, 0, 10)
+  local titleSize = UDim2.new(1, widthOffset, 0, titleH)
+  local contentPos = UDim2.new(0, 10, 0, contentY)
+  local contentSize = UDim2.new(1, widthOffset, 0, contentH)
+
+  local changed = (
+    titleLabel.Position ~= titlePos
+    or titleLabel.Size ~= titleSize
+    or contentLabel.Position ~= contentPos
+    or contentLabel.Size ~= contentSize
+    or itemFrame.Size.Y.Offset ~= frameH
+  )
+  if not changed then
+    return false
+  end
+
+  titleLabel.Position = titlePos
+  titleLabel.Size = titleSize
+  contentLabel.Position = contentPos
+  contentLabel.Size = contentSize
+  itemFrame.Size = UDim2.new(1, 0, 0, frameH)
+  return true
+end
+
+local Custom = {}
+
+local FluentIcons = {
+
+		["lucide-accessibility"] = "rbxassetid://10709751939",
+		["lucide-activity"] = "rbxassetid://10709752035",
+		["lucide-air-vent"] = "rbxassetid://10709752131",
+		["lucide-airplay"] = "rbxassetid://10709752254",
+		["lucide-alarm-check"] = "rbxassetid://10709752405",
+		["lucide-alarm-clock"] = "rbxassetid://10709752630",
+		["lucide-alarm-clock-off"] = "rbxassetid://10709752508",
+		["lucide-alarm-minus"] = "rbxassetid://10709752732",
+		["lucide-alarm-plus"] = "rbxassetid://10709752825",
+		["lucide-album"] = "rbxassetid://10709752906",
+		["lucide-alert-circle"] = "rbxassetid://10709752996",
+		["lucide-alert-octagon"] = "rbxassetid://10709753064",
+		["lucide-alert-triangle"] = "rbxassetid://10709753149",
+		["lucide-align-center"] = "rbxassetid://10709753570",
+		["lucide-align-center-horizontal"] = "rbxassetid://10709753272",
+		["lucide-align-center-vertical"] = "rbxassetid://10709753421",
+		["lucide-align-end-horizontal"] = "rbxassetid://10709753692",
+		["lucide-align-end-vertical"] = "rbxassetid://10709753808",
+		["lucide-align-horizontal-distribute-center"] = "rbxassetid://10747779791",
+		["lucide-align-horizontal-distribute-end"] = "rbxassetid://10747784534",
+		["lucide-align-horizontal-distribute-start"] = "rbxassetid://10709754118",
+		["lucide-align-horizontal-justify-center"] = "rbxassetid://10709754204",
+		["lucide-align-horizontal-justify-end"] = "rbxassetid://10709754317",
+		["lucide-align-horizontal-justify-start"] = "rbxassetid://10709754436",
+		["lucide-align-horizontal-space-around"] = "rbxassetid://10709754590",
+		["lucide-align-horizontal-space-between"] = "rbxassetid://10709754749",
+		["lucide-align-justify"] = "rbxassetid://10709759610",
+		["lucide-align-left"] = "rbxassetid://10709759764",
+		["lucide-align-right"] = "rbxassetid://10709759895",
+		["lucide-align-start-horizontal"] = "rbxassetid://10709760051",
+		["lucide-align-start-vertical"] = "rbxassetid://10709760244",
+		["lucide-align-vertical-distribute-center"] = "rbxassetid://10709760351",
+		["lucide-align-vertical-distribute-end"] = "rbxassetid://10709760434",
+		["lucide-align-vertical-distribute-start"] = "rbxassetid://10709760612",
+		["lucide-align-vertical-justify-center"] = "rbxassetid://10709760814",
+		["lucide-align-vertical-justify-end"] = "rbxassetid://10709761003",
+		["lucide-align-vertical-justify-start"] = "rbxassetid://10709761176",
+		["lucide-align-vertical-space-around"] = "rbxassetid://10709761324",
+		["lucide-align-vertical-space-between"] = "rbxassetid://10709761434",
+		["lucide-anchor"] = "rbxassetid://10709761530",
+		["lucide-angry"] = "rbxassetid://10709761629",
+		["lucide-annoyed"] = "rbxassetid://10709761722",
+		["lucide-aperture"] = "rbxassetid://10709761813",
+		["lucide-apple"] = "rbxassetid://10709761889",
+		["lucide-archive"] = "rbxassetid://10709762233",
+		["lucide-archive-restore"] = "rbxassetid://10709762058",
+		["lucide-armchair"] = "rbxassetid://10709762327",
+		["lucide-arrow-big-down"] = "rbxassetid://10747796644",
+		["lucide-arrow-big-left"] = "rbxassetid://10709762574",
+		["lucide-arrow-big-right"] = "rbxassetid://10709762727",
+		["lucide-arrow-big-up"] = "rbxassetid://10709762879",
+		["lucide-arrow-down"] = "rbxassetid://10709767827",
+		["lucide-arrow-down-circle"] = "rbxassetid://10709763034",
+		["lucide-arrow-down-left"] = "rbxassetid://10709767656",
+		["lucide-arrow-down-right"] = "rbxassetid://10709767750",
+		["lucide-arrow-left"] = "rbxassetid://10709768114",
+		["lucide-arrow-left-circle"] = "rbxassetid://10709767936",
+		["lucide-arrow-left-right"] = "rbxassetid://10709768019",
+		["lucide-arrow-right"] = "rbxassetid://10709768347",
+		["lucide-arrow-right-circle"] = "rbxassetid://10709768226",
+		["lucide-arrow-up"] = "rbxassetid://10709768939",
+		["lucide-arrow-up-circle"] = "rbxassetid://10709768432",
+		["lucide-arrow-up-down"] = "rbxassetid://10709768538",
+		["lucide-arrow-up-left"] = "rbxassetid://10709768661",
+		["lucide-arrow-up-right"] = "rbxassetid://10709768787",
+		["lucide-asterisk"] = "rbxassetid://10709769095",
+		["lucide-at-sign"] = "rbxassetid://10709769286",
+		["lucide-award"] = "rbxassetid://10709769406",
+		["lucide-axe"] = "rbxassetid://10709769508",
+		["lucide-axis-3d"] = "rbxassetid://10709769598",
+		["lucide-baby"] = "rbxassetid://10709769732",
+		["lucide-backpack"] = "rbxassetid://10709769841",
+		["lucide-baggage-claim"] = "rbxassetid://10709769935",
+		["lucide-banana"] = "rbxassetid://10709770005",
+		["lucide-banknote"] = "rbxassetid://10709770178",
+		["lucide-bar-chart"] = "rbxassetid://10709773755",
+		["lucide-bar-chart-2"] = "rbxassetid://10709770317",
+		["lucide-bar-chart-3"] = "rbxassetid://10709770431",
+		["lucide-bar-chart-4"] = "rbxassetid://10709770560",
+		["lucide-bar-chart-horizontal"] = "rbxassetid://10709773669",
+		["lucide-barcode"] = "rbxassetid://10747360675",
+		["lucide-baseline"] = "rbxassetid://10709773863",
+		["lucide-bath"] = "rbxassetid://10709773963",
+		["lucide-battery"] = "rbxassetid://10709774640",
+		["lucide-battery-charging"] = "rbxassetid://10709774068",
+		["lucide-battery-full"] = "rbxassetid://10709774206",
+		["lucide-battery-low"] = "rbxassetid://10709774370",
+		["lucide-battery-medium"] = "rbxassetid://10709774513",
+		["lucide-beaker"] = "rbxassetid://10709774756",
+		["lucide-bed"] = "rbxassetid://10709775036",
+		["lucide-bed-double"] = "rbxassetid://10709774864",
+		["lucide-bed-single"] = "rbxassetid://10709774968",
+		["lucide-beer"] = "rbxassetid://10709775167",
+		["lucide-bell"] = "rbxassetid://10709775704",
+		["lucide-bell-minus"] = "rbxassetid://10709775241",
+		["lucide-bell-off"] = "rbxassetid://10709775320",
+		["lucide-bell-plus"] = "rbxassetid://10709775448",
+		["lucide-bell-ring"] = "rbxassetid://10709775560",
+		["lucide-bike"] = "rbxassetid://10709775894",
+		["lucide-binary"] = "rbxassetid://10709776050",
+		["lucide-bitcoin"] = "rbxassetid://10709776126",
+		["lucide-bluetooth"] = "rbxassetid://10709776655",
+		["lucide-bluetooth-connected"] = "rbxassetid://10709776240",
+		["lucide-bluetooth-off"] = "rbxassetid://10709776344",
+		["lucide-bluetooth-searching"] = "rbxassetid://10709776501",
+		["lucide-bold"] = "rbxassetid://10747813908",
+		["lucide-bomb"] = "rbxassetid://10709781460",
+		["lucide-bone"] = "rbxassetid://10709781605",
+		["lucide-book"] = "rbxassetid://10709781824",
+		["lucide-book-open"] = "rbxassetid://10709781717",
+		["lucide-bookmark"] = "rbxassetid://10709782154",
+		["lucide-bookmark-minus"] = "rbxassetid://10709781919",
+		["lucide-bookmark-plus"] = "rbxassetid://10709782044",
+		["lucide-bot"] = "rbxassetid://10709782230",
+		["lucide-box"] = "rbxassetid://10709782497",
+		["lucide-box-select"] = "rbxassetid://10709782342",
+		["lucide-boxes"] = "rbxassetid://10709782582",
+		["lucide-briefcase"] = "rbxassetid://10709782662",
+		["lucide-brush"] = "rbxassetid://10709782758",
+		["lucide-bug"] = "rbxassetid://10709782845",
+		["lucide-building"] = "rbxassetid://10709783051",
+		["lucide-building-2"] = "rbxassetid://10709782939",
+		["lucide-bus"] = "rbxassetid://10709783137",
+		["lucide-cake"] = "rbxassetid://10709783217",
+		["lucide-calculator"] = "rbxassetid://10709783311",
+		["lucide-calendar"] = "rbxassetid://10709789505",
+		["lucide-calendar-check"] = "rbxassetid://10709783474",
+		["lucide-calendar-check-2"] = "rbxassetid://10709783392",
+		["lucide-calendar-clock"] = "rbxassetid://10709783577",
+		["lucide-calendar-days"] = "rbxassetid://10709783673",
+		["lucide-calendar-heart"] = "rbxassetid://10709783835",
+		["lucide-calendar-minus"] = "rbxassetid://10709783959",
+		["lucide-calendar-off"] = "rbxassetid://10709788784",
+		["lucide-calendar-plus"] = "rbxassetid://10709788937",
+		["lucide-calendar-range"] = "rbxassetid://10709789053",
+		["lucide-calendar-search"] = "rbxassetid://10709789200",
+		["lucide-calendar-x"] = "rbxassetid://10709789407",
+		["lucide-calendar-x-2"] = "rbxassetid://10709789329",
+		["lucide-camera"] = "rbxassetid://10709789686",
+		["lucide-camera-off"] = "rbxassetid://10747822677",
+		["lucide-car"] = "rbxassetid://10709789810",
+		["lucide-carrot"] = "rbxassetid://10709789960",
+		["lucide-cast"] = "rbxassetid://10709790097",
+		["lucide-charge"] = "rbxassetid://10709790202",
+		["lucide-check"] = "rbxassetid://10709790644",
+		["lucide-check-circle"] = "rbxassetid://10709790387",
+		["lucide-check-circle-2"] = "rbxassetid://10709790298",
+		["lucide-check-square"] = "rbxassetid://10709790537",
+		["lucide-chef-hat"] = "rbxassetid://10709790757",
+		["lucide-cherry"] = "rbxassetid://10709790875",
+		["lucide-chevron-down"] = "rbxassetid://10709790948",
+		["lucide-chevron-first"] = "rbxassetid://10709791015",
+		["lucide-chevron-last"] = "rbxassetid://10709791130",
+		["lucide-chevron-left"] = "rbxassetid://10709791281",
+		["lucide-chevron-right"] = "rbxassetid://10709791437",
+		["lucide-chevron-up"] = "rbxassetid://10709791523",
+		["lucide-chevrons-down"] = "rbxassetid://10709796864",
+		["lucide-chevrons-down-up"] = "rbxassetid://10709791632",
+		["lucide-chevrons-left"] = "rbxassetid://10709797151",
+		["lucide-chevrons-left-right"] = "rbxassetid://10709797006",
+		["lucide-chevrons-right"] = "rbxassetid://10709797382",
+		["lucide-chevrons-right-left"] = "rbxassetid://10709797274",
+		["lucide-chevrons-up"] = "rbxassetid://10709797622",
+		["lucide-chevrons-up-down"] = "rbxassetid://10709797508",
+		["lucide-chrome"] = "rbxassetid://10709797725",
+		["lucide-circle"] = "rbxassetid://10709798174",
+		["lucide-circle-dot"] = "rbxassetid://10709797837",
+		["lucide-circle-ellipsis"] = "rbxassetid://10709797985",
+		["lucide-circle-slashed"] = "rbxassetid://10709798100",
+		["lucide-citrus"] = "rbxassetid://10709798276",
+		["lucide-clapperboard"] = "rbxassetid://10709798350",
+		["lucide-clipboard"] = "rbxassetid://10709799288",
+		["lucide-clipboard-check"] = "rbxassetid://10709798443",
+		["lucide-clipboard-copy"] = "rbxassetid://10709798574",
+		["lucide-clipboard-edit"] = "rbxassetid://10709798682",
+		["lucide-clipboard-list"] = "rbxassetid://10709798792",
+		["lucide-clipboard-signature"] = "rbxassetid://10709798890",
+		["lucide-clipboard-type"] = "rbxassetid://10709798999",
+		["lucide-clipboard-x"] = "rbxassetid://10709799124",
+		["lucide-clock"] = "rbxassetid://10709805144",
+		["lucide-clock-1"] = "rbxassetid://10709799535",
+		["lucide-clock-10"] = "rbxassetid://10709799718",
+		["lucide-clock-11"] = "rbxassetid://10709799818",
+		["lucide-clock-12"] = "rbxassetid://10709799962",
+		["lucide-clock-2"] = "rbxassetid://10709803876",
+		["lucide-clock-3"] = "rbxassetid://10709803989",
+		["lucide-clock-4"] = "rbxassetid://10709804164",
+		["lucide-clock-5"] = "rbxassetid://10709804291",
+		["lucide-clock-6"] = "rbxassetid://10709804435",
+		["lucide-clock-7"] = "rbxassetid://10709804599",
+		["lucide-clock-8"] = "rbxassetid://10709804784",
+		["lucide-clock-9"] = "rbxassetid://10709804996",
+		["lucide-cloud"] = "rbxassetid://10709806740",
+		["lucide-cloud-cog"] = "rbxassetid://10709805262",
+		["lucide-cloud-drizzle"] = "rbxassetid://10709805371",
+		["lucide-cloud-fog"] = "rbxassetid://10709805477",
+		["lucide-cloud-hail"] = "rbxassetid://10709805596",
+		["lucide-cloud-lightning"] = "rbxassetid://10709805727",
+		["lucide-cloud-moon"] = "rbxassetid://10709805942",
+		["lucide-cloud-moon-rain"] = "rbxassetid://10709805838",
+		["lucide-cloud-off"] = "rbxassetid://10709806060",
+		["lucide-cloud-rain"] = "rbxassetid://10709806277",
+		["lucide-cloud-rain-wind"] = "rbxassetid://10709806166",
+		["lucide-cloud-snow"] = "rbxassetid://10709806374",
+		["lucide-cloud-sun"] = "rbxassetid://10709806631",
+		["lucide-cloud-sun-rain"] = "rbxassetid://10709806475",
+		["lucide-cloudy"] = "rbxassetid://10709806859",
+		["lucide-clover"] = "rbxassetid://10709806995",
+		["lucide-code"] = "rbxassetid://10709810463",
+		["lucide-code-2"] = "rbxassetid://10709807111",
+		["lucide-codepen"] = "rbxassetid://10709810534",
+		["lucide-codesandbox"] = "rbxassetid://10709810676",
+		["lucide-coffee"] = "rbxassetid://10709810814",
+		["lucide-cog"] = "rbxassetid://10709810948",
+		["lucide-coins"] = "rbxassetid://10709811110",
+		["lucide-columns"] = "rbxassetid://10709811261",
+		["lucide-command"] = "rbxassetid://10709811365",
+		["lucide-compass"] = "rbxassetid://10709811445",
+		["lucide-component"] = "rbxassetid://10709811595",
+		["lucide-concierge-bell"] = "rbxassetid://10709811706",
+		["lucide-connection"] = "rbxassetid://10747361219",
+		["lucide-contact"] = "rbxassetid://10709811834",
+		["lucide-contrast"] = "rbxassetid://10709811939",
+		["lucide-cookie"] = "rbxassetid://10709812067",
+		["lucide-copy"] = "rbxassetid://10709812159",
+		["lucide-copyleft"] = "rbxassetid://10709812251",
+		["lucide-copyright"] = "rbxassetid://10709812311",
+		["lucide-corner-down-left"] = "rbxassetid://10709812396",
+		["lucide-corner-down-right"] = "rbxassetid://10709812485",
+		["lucide-corner-left-down"] = "rbxassetid://10709812632",
+		["lucide-corner-left-up"] = "rbxassetid://10709812784",
+		["lucide-corner-right-down"] = "rbxassetid://10709812939",
+		["lucide-corner-right-up"] = "rbxassetid://10709813094",
+		["lucide-corner-up-left"] = "rbxassetid://10709813185",
+		["lucide-corner-up-right"] = "rbxassetid://10709813281",
+		["lucide-cpu"] = "rbxassetid://10709813383",
+		["lucide-croissant"] = "rbxassetid://10709818125",
+		["lucide-crop"] = "rbxassetid://10709818245",
+		["lucide-cross"] = "rbxassetid://10709818399",
+		["lucide-crosshair"] = "rbxassetid://10709818534",
+		["lucide-crown"] = "rbxassetid://10709818626",
+		["lucide-cup-soda"] = "rbxassetid://10709818763",
+		["lucide-curly-braces"] = "rbxassetid://10709818847",
+		["lucide-currency"] = "rbxassetid://10709818931",
+		["lucide-database"] = "rbxassetid://10709818996",
+		["lucide-delete"] = "rbxassetid://10709819059",
+		["lucide-diamond"] = "rbxassetid://10709819149",
+		["lucide-dice-1"] = "rbxassetid://10709819266",
+		["lucide-dice-2"] = "rbxassetid://10709819361",
+		["lucide-dice-3"] = "rbxassetid://10709819508",
+		["lucide-dice-4"] = "rbxassetid://10709819670",
+		["lucide-dice-5"] = "rbxassetid://10709819801",
+		["lucide-dice-6"] = "rbxassetid://10709819896",
+		["lucide-dices"] = "rbxassetid://10723343321",
+		["lucide-diff"] = "rbxassetid://10723343416",
+		["lucide-disc"] = "rbxassetid://10723343537",
+		["lucide-divide"] = "rbxassetid://10723343805",
+		["lucide-divide-circle"] = "rbxassetid://10723343636",
+		["lucide-divide-square"] = "rbxassetid://10723343737",
+		["lucide-dollar-sign"] = "rbxassetid://10723343958",
+		["lucide-download"] = "rbxassetid://10723344270",
+		["lucide-download-cloud"] = "rbxassetid://10723344088",
+		["lucide-droplet"] = "rbxassetid://10723344432",
+		["lucide-droplets"] = "rbxassetid://10734883356",
+		["lucide-drumstick"] = "rbxassetid://10723344737",
+		["lucide-edit"] = "rbxassetid://10734883598",
+		["lucide-edit-2"] = "rbxassetid://10723344885",
+		["lucide-edit-3"] = "rbxassetid://10723345088",
+		["lucide-egg"] = "rbxassetid://10723345518",
+		["lucide-egg-fried"] = "rbxassetid://10723345347",
+		["lucide-electricity"] = "rbxassetid://10723345749",
+		["lucide-electricity-off"] = "rbxassetid://10723345643",
+		["lucide-equal"] = "rbxassetid://10723345990",
+		["lucide-equal-not"] = "rbxassetid://10723345866",
+		["lucide-eraser"] = "rbxassetid://10723346158",
+		["lucide-euro"] = "rbxassetid://10723346372",
+		["lucide-expand"] = "rbxassetid://10723346553",
+		["lucide-external-link"] = "rbxassetid://10723346684",
+		["lucide-eye"] = "rbxassetid://10723346959",
+		["lucide-eye-off"] = "rbxassetid://10723346871",
+		["lucide-factory"] = "rbxassetid://10723347051",
+		["lucide-fan"] = "rbxassetid://10723354359",
+		["lucide-fast-forward"] = "rbxassetid://10723354521",
+		["lucide-feather"] = "rbxassetid://10723354671",
+		["lucide-figma"] = "rbxassetid://10723354801",
+		["lucide-file"] = "rbxassetid://10723374641",
+		["lucide-file-archive"] = "rbxassetid://10723354921",
+		["lucide-file-audio"] = "rbxassetid://10723355148",
+		["lucide-file-audio-2"] = "rbxassetid://10723355026",
+		["lucide-file-axis-3d"] = "rbxassetid://10723355272",
+		["lucide-file-badge"] = "rbxassetid://10723355622",
+		["lucide-file-badge-2"] = "rbxassetid://10723355451",
+		["lucide-file-bar-chart"] = "rbxassetid://10723355887",
+		["lucide-file-bar-chart-2"] = "rbxassetid://10723355746",
+		["lucide-file-box"] = "rbxassetid://10723355989",
+		["lucide-file-check"] = "rbxassetid://10723356210",
+		["lucide-file-check-2"] = "rbxassetid://10723356100",
+		["lucide-file-clock"] = "rbxassetid://10723356329",
+		["lucide-file-code"] = "rbxassetid://10723356507",
+		["lucide-file-cog"] = "rbxassetid://10723356830",
+		["lucide-file-cog-2"] = "rbxassetid://10723356676",
+		["lucide-file-diff"] = "rbxassetid://10723357039",
+		["lucide-file-digit"] = "rbxassetid://10723357151",
+		["lucide-file-down"] = "rbxassetid://10723357322",
+		["lucide-file-edit"] = "rbxassetid://10723357495",
+		["lucide-file-heart"] = "rbxassetid://10723357637",
+		["lucide-file-image"] = "rbxassetid://10723357790",
+		["lucide-file-input"] = "rbxassetid://10723357933",
+		["lucide-file-json"] = "rbxassetid://10723364435",
+		["lucide-file-json-2"] = "rbxassetid://10723364361",
+		["lucide-file-key"] = "rbxassetid://10723364605",
+		["lucide-file-key-2"] = "rbxassetid://10723364515",
+		["lucide-file-line-chart"] = "rbxassetid://10723364725",
+		["lucide-file-lock"] = "rbxassetid://10723364957",
+		["lucide-file-lock-2"] = "rbxassetid://10723364861",
+		["lucide-file-minus"] = "rbxassetid://10723365254",
+		["lucide-file-minus-2"] = "rbxassetid://10723365086",
+		["lucide-file-output"] = "rbxassetid://10723365457",
+		["lucide-file-pie-chart"] = "rbxassetid://10723365598",
+		["lucide-file-plus"] = "rbxassetid://10723365877",
+		["lucide-file-plus-2"] = "rbxassetid://10723365766",
+		["lucide-file-question"] = "rbxassetid://10723365987",
+		["lucide-file-scan"] = "rbxassetid://10723366167",
+		["lucide-file-search"] = "rbxassetid://10723366550",
+		["lucide-file-search-2"] = "rbxassetid://10723366340",
+		["lucide-file-signature"] = "rbxassetid://10723366741",
+		["lucide-file-spreadsheet"] = "rbxassetid://10723366962",
+		["lucide-file-symlink"] = "rbxassetid://10723367098",
+		["lucide-file-terminal"] = "rbxassetid://10723367244",
+		["lucide-file-text"] = "rbxassetid://10723367380",
+		["lucide-file-type"] = "rbxassetid://10723367606",
+		["lucide-file-type-2"] = "rbxassetid://10723367509",
+		["lucide-file-up"] = "rbxassetid://10723367734",
+		["lucide-file-video"] = "rbxassetid://10723373884",
+		["lucide-file-video-2"] = "rbxassetid://10723367834",
+		["lucide-file-volume"] = "rbxassetid://10723374172",
+		["lucide-file-volume-2"] = "rbxassetid://10723374030",
+		["lucide-file-warning"] = "rbxassetid://10723374276",
+		["lucide-file-x"] = "rbxassetid://10723374544",
+		["lucide-file-x-2"] = "rbxassetid://10723374378",
+		["lucide-files"] = "rbxassetid://10723374759",
+		["lucide-film"] = "rbxassetid://10723374981",
+		["lucide-filter"] = "rbxassetid://10723375128",
+		["lucide-fingerprint"] = "rbxassetid://10723375250",
+		["lucide-flag"] = "rbxassetid://10723375890",
+		["lucide-flag-off"] = "rbxassetid://10723375443",
+		["lucide-flag-triangle-left"] = "rbxassetid://10723375608",
+		["lucide-flag-triangle-right"] = "rbxassetid://10723375727",
+		["lucide-flame"] = "rbxassetid://10723376114",
+		["lucide-flashlight"] = "rbxassetid://10723376471",
+		["lucide-flashlight-off"] = "rbxassetid://10723376365",
+		["lucide-flask-conical"] = "rbxassetid://10734883986",
+		["lucide-flask-round"] = "rbxassetid://10723376614",
+		["lucide-flip-horizontal"] = "rbxassetid://10723376884",
+		["lucide-flip-horizontal-2"] = "rbxassetid://10723376745",
+		["lucide-flip-vertical"] = "rbxassetid://10723377138",
+		["lucide-flip-vertical-2"] = "rbxassetid://10723377026",
+		["lucide-flower"] = "rbxassetid://10747830374",
+		["lucide-flower-2"] = "rbxassetid://10723377305",
+		["lucide-focus"] = "rbxassetid://10723377537",
+		["lucide-folder"] = "rbxassetid://10723387563",
+		["lucide-folder-archive"] = "rbxassetid://10723384478",
+		["lucide-folder-check"] = "rbxassetid://10723384605",
+		["lucide-folder-clock"] = "rbxassetid://10723384731",
+		["lucide-folder-closed"] = "rbxassetid://10723384893",
+		["lucide-folder-cog"] = "rbxassetid://10723385213",
+		["lucide-folder-cog-2"] = "rbxassetid://10723385036",
+		["lucide-folder-down"] = "rbxassetid://10723385338",
+		["lucide-folder-edit"] = "rbxassetid://10723385445",
+		["lucide-folder-heart"] = "rbxassetid://10723385545",
+		["lucide-folder-input"] = "rbxassetid://10723385721",
+		["lucide-folder-key"] = "rbxassetid://10723385848",
+		["lucide-folder-lock"] = "rbxassetid://10723386005",
+		["lucide-folder-minus"] = "rbxassetid://10723386127",
+		["lucide-folder-open"] = "rbxassetid://10723386277",
+		["lucide-folder-output"] = "rbxassetid://10723386386",
+		["lucide-folder-plus"] = "rbxassetid://10723386531",
+		["lucide-folder-search"] = "rbxassetid://10723386787",
+		["lucide-folder-search-2"] = "rbxassetid://10723386674",
+		["lucide-folder-symlink"] = "rbxassetid://10723386930",
+		["lucide-folder-tree"] = "rbxassetid://10723387085",
+		["lucide-folder-up"] = "rbxassetid://10723387265",
+		["lucide-folder-x"] = "rbxassetid://10723387448",
+		["lucide-folders"] = "rbxassetid://10723387721",
+		["lucide-form-input"] = "rbxassetid://10723387841",
+		["lucide-forward"] = "rbxassetid://10723388016",
+		["lucide-frame"] = "rbxassetid://10723394389",
+		["lucide-framer"] = "rbxassetid://10723394565",
+		["lucide-frown"] = "rbxassetid://10723394681",
+		["lucide-fuel"] = "rbxassetid://10723394846",
+		["lucide-function-square"] = "rbxassetid://10723395041",
+		["lucide-gamepad"] = "rbxassetid://10723395457",
+		["lucide-gamepad-2"] = "rbxassetid://10723395215",
+		["lucide-gauge"] = "rbxassetid://10723395708",
+		["lucide-gavel"] = "rbxassetid://10723395896",
+		["lucide-gem"] = "rbxassetid://10723396000",
+		["lucide-ghost"] = "rbxassetid://10723396107",
+		["lucide-gift"] = "rbxassetid://10723396402",
+		["lucide-gift-card"] = "rbxassetid://10723396225",
+		["lucide-git-branch"] = "rbxassetid://10723396676",
+		["lucide-git-branch-plus"] = "rbxassetid://10723396542",
+		["lucide-git-commit"] = "rbxassetid://10723396812",
+		["lucide-git-compare"] = "rbxassetid://10723396954",
+		["lucide-git-fork"] = "rbxassetid://10723397049",
+		["lucide-git-merge"] = "rbxassetid://10723397165",
+		["lucide-git-pull-request"] = "rbxassetid://10723397431",
+		["lucide-git-pull-request-closed"] = "rbxassetid://10723397268",
+		["lucide-git-pull-request-draft"] = "rbxassetid://10734884302",
+		["lucide-glass"] = "rbxassetid://10723397788",
+		["lucide-glass-2"] = "rbxassetid://10723397529",
+		["lucide-glass-water"] = "rbxassetid://10723397678",
+		["lucide-glasses"] = "rbxassetid://10723397895",
+		["lucide-globe"] = "rbxassetid://10723404337",
+		["lucide-globe-2"] = "rbxassetid://10723398002",
+		["lucide-grab"] = "rbxassetid://10723404472",
+		["lucide-graduation-cap"] = "rbxassetid://10723404691",
+		["lucide-grape"] = "rbxassetid://10723404822",
+		["lucide-grid"] = "rbxassetid://10723404936",
+		["lucide-grip-horizontal"] = "rbxassetid://10723405089",
+		["lucide-grip-vertical"] = "rbxassetid://10723405236",
+		["lucide-hammer"] = "rbxassetid://10723405360",
+		["lucide-hand"] = "rbxassetid://10723405649",
+		["lucide-hand-metal"] = "rbxassetid://10723405508",
+		["lucide-hard-drive"] = "rbxassetid://10723405749",
+		["lucide-hard-hat"] = "rbxassetid://10723405859",
+		["lucide-hash"] = "rbxassetid://10723405975",
+		["lucide-haze"] = "rbxassetid://10723406078",
+		["lucide-headphones"] = "rbxassetid://10723406165",
+		["lucide-heart"] = "rbxassetid://10723406885",
+		["lucide-heart-crack"] = "rbxassetid://10723406299",
+		["lucide-heart-handshake"] = "rbxassetid://10723406480",
+		["lucide-heart-off"] = "rbxassetid://10723406662",
+		["lucide-heart-pulse"] = "rbxassetid://10723406795",
+		["lucide-help-circle"] = "rbxassetid://10723406988",
+		["lucide-hexagon"] = "rbxassetid://10723407092",
+		["lucide-highlighter"] = "rbxassetid://10723407192",
+		["lucide-history"] = "rbxassetid://10723407335",
+		["lucide-home"] = "rbxassetid://10723407389",
+		["lucide-hourglass"] = "rbxassetid://10723407498",
+		["lucide-ice-cream"] = "rbxassetid://10723414308",
+		["lucide-image"] = "rbxassetid://10723415040",
+		["lucide-image-minus"] = "rbxassetid://10723414487",
+		["lucide-image-off"] = "rbxassetid://10723414677",
+		["lucide-image-plus"] = "rbxassetid://10723414827",
+		["lucide-import"] = "rbxassetid://10723415205",
+		["lucide-inbox"] = "rbxassetid://10723415335",
+		["lucide-indent"] = "rbxassetid://10723415494",
+		["lucide-indian-rupee"] = "rbxassetid://10723415642",
+		["lucide-infinity"] = "rbxassetid://10723415766",
+		["lucide-info"] = "rbxassetid://10723415903",
+		["lucide-inspect"] = "rbxassetid://10723416057",
+		["lucide-italic"] = "rbxassetid://10723416195",
+		["lucide-japanese-yen"] = "rbxassetid://10723416363",
+		["lucide-joystick"] = "rbxassetid://10723416527",
+		["lucide-key"] = "rbxassetid://10723416652",
+		["lucide-keyboard"] = "rbxassetid://10723416765",
+		["lucide-lamp"] = "rbxassetid://10723417513",
+		["lucide-lamp-ceiling"] = "rbxassetid://10723416922",
+		["lucide-lamp-desk"] = "rbxassetid://10723417016",
+		["lucide-lamp-floor"] = "rbxassetid://10723417131",
+		["lucide-lamp-wall-down"] = "rbxassetid://10723417240",
+		["lucide-lamp-wall-up"] = "rbxassetid://10723417356",
+		["lucide-landmark"] = "rbxassetid://10723417608",
+		["lucide-languages"] = "rbxassetid://10723417703",
+		["lucide-laptop"] = "rbxassetid://10723423881",
+		["lucide-laptop-2"] = "rbxassetid://10723417797",
+		["lucide-lasso"] = "rbxassetid://10723424235",
+		["lucide-lasso-select"] = "rbxassetid://10723424058",
+		["lucide-laugh"] = "rbxassetid://10723424372",
+		["lucide-layers"] = "rbxassetid://10723424505",
+		["lucide-layout"] = "rbxassetid://10723425376",
+		["lucide-layout-dashboard"] = "rbxassetid://10723424646",
+		["lucide-layout-grid"] = "rbxassetid://10723424838",
+		["lucide-layout-list"] = "rbxassetid://10723424963",
+		["lucide-layout-template"] = "rbxassetid://10723425187",
+		["lucide-leaf"] = "rbxassetid://10723425539",
+		["lucide-library"] = "rbxassetid://10723425615",
+		["lucide-life-buoy"] = "rbxassetid://10723425685",
+		["lucide-lightbulb"] = "rbxassetid://10723425852",
+		["lucide-lightbulb-off"] = "rbxassetid://10723425762",
+		["lucide-line-chart"] = "rbxassetid://10723426393",
+		["lucide-link"] = "rbxassetid://10723426722",
+		["lucide-link-2"] = "rbxassetid://10723426595",
+		["lucide-link-2-off"] = "rbxassetid://10723426513",
+		["lucide-list"] = "rbxassetid://10723433811",
+		["lucide-list-checks"] = "rbxassetid://10734884548",
+		["lucide-list-end"] = "rbxassetid://10723426886",
+		["lucide-list-minus"] = "rbxassetid://10723426986",
+		["lucide-list-music"] = "rbxassetid://10723427081",
+		["lucide-list-ordered"] = "rbxassetid://10723427199",
+		["lucide-list-plus"] = "rbxassetid://10723427334",
+		["lucide-list-start"] = "rbxassetid://10723427494",
+		["lucide-list-video"] = "rbxassetid://10723427619",
+		["lucide-list-x"] = "rbxassetid://10723433655",
+		["lucide-loader"] = "rbxassetid://10723434070",
+		["lucide-loader-2"] = "rbxassetid://10723433935",
+		["lucide-locate"] = "rbxassetid://10723434557",
+		["lucide-locate-fixed"] = "rbxassetid://10723434236",
+		["lucide-locate-off"] = "rbxassetid://10723434379",
+		["lucide-lock"] = "rbxassetid://10723434711",
+		["lucide-log-in"] = "rbxassetid://10723434830",
+		["lucide-log-out"] = "rbxassetid://10723434906",
+		["lucide-luggage"] = "rbxassetid://10723434993",
+		["lucide-magnet"] = "rbxassetid://10723435069",
+		["lucide-mail"] = "rbxassetid://10734885430",
+		["lucide-mail-check"] = "rbxassetid://10723435182",
+		["lucide-mail-minus"] = "rbxassetid://10723435261",
+		["lucide-mail-open"] = "rbxassetid://10723435342",
+		["lucide-mail-plus"] = "rbxassetid://10723435443",
+		["lucide-mail-question"] = "rbxassetid://10723435515",
+		["lucide-mail-search"] = "rbxassetid://10734884739",
+		["lucide-mail-warning"] = "rbxassetid://10734885015",
+		["lucide-mail-x"] = "rbxassetid://10734885247",
+		["lucide-mails"] = "rbxassetid://10734885614",
+		["lucide-map"] = "rbxassetid://10734886202",
+		["lucide-map-pin"] = "rbxassetid://10734886004",
+		["lucide-map-pin-off"] = "rbxassetid://10734885803",
+		["lucide-maximize"] = "rbxassetid://10734886735",
+		["lucide-maximize-2"] = "rbxassetid://10734886496",
+		["lucide-medal"] = "rbxassetid://10734887072",
+		["lucide-megaphone"] = "rbxassetid://10734887454",
+		["lucide-megaphone-off"] = "rbxassetid://10734887311",
+		["lucide-meh"] = "rbxassetid://10734887603",
+		["lucide-menu"] = "rbxassetid://10734887784",
+		["lucide-message-circle"] = "rbxassetid://10734888000",
+		["lucide-message-square"] = "rbxassetid://10734888228",
+		["lucide-mic"] = "rbxassetid://10734888864",
+		["lucide-mic-2"] = "rbxassetid://10734888430",
+		["lucide-mic-off"] = "rbxassetid://10734888646",
+		["lucide-microscope"] = "rbxassetid://10734889106",
+		["lucide-microwave"] = "rbxassetid://10734895076",
+		["lucide-milestone"] = "rbxassetid://10734895310",
+		["lucide-minimize"] = "rbxassetid://10734895698",
+		["lucide-minimize-2"] = "rbxassetid://10734895530",
+		["lucide-minus"] = "rbxassetid://10734896206",
+		["lucide-minus-circle"] = "rbxassetid://10734895856",
+		["lucide-minus-square"] = "rbxassetid://10734896029",
+		["lucide-monitor"] = "rbxassetid://10734896881",
+		["lucide-monitor-off"] = "rbxassetid://10734896360",
+		["lucide-monitor-speaker"] = "rbxassetid://10734896512",
+		["lucide-moon"] = "rbxassetid://10734897102",
+		["lucide-more-horizontal"] = "rbxassetid://10734897250",
+		["lucide-more-vertical"] = "rbxassetid://10734897387",
+		["lucide-mountain"] = "rbxassetid://10734897956",
+		["lucide-mountain-snow"] = "rbxassetid://10734897665",
+		["lucide-mouse"] = "rbxassetid://10734898592",
+		["lucide-mouse-pointer"] = "rbxassetid://10734898476",
+		["lucide-mouse-pointer-2"] = "rbxassetid://10734898194",
+		["lucide-mouse-pointer-click"] = "rbxassetid://10734898355",
+		["lucide-move"] = "rbxassetid://10734900011",
+		["lucide-move-3d"] = "rbxassetid://10734898756",
+		["lucide-move-diagonal"] = "rbxassetid://10734899164",
+		["lucide-move-diagonal-2"] = "rbxassetid://10734898934",
+		["lucide-move-horizontal"] = "rbxassetid://10734899414",
+		["lucide-move-vertical"] = "rbxassetid://10734899821",
+		["lucide-music"] = "rbxassetid://10734905958",
+		["lucide-music-2"] = "rbxassetid://10734900215",
+		["lucide-music-3"] = "rbxassetid://10734905665",
+		["lucide-music-4"] = "rbxassetid://10734905823",
+		["lucide-navigation"] = "rbxassetid://10734906744",
+		["lucide-navigation-2"] = "rbxassetid://10734906332",
+		["lucide-navigation-2-off"] = "rbxassetid://10734906144",
+		["lucide-navigation-off"] = "rbxassetid://10734906580",
+		["lucide-network"] = "rbxassetid://10734906975",
+		["lucide-newspaper"] = "rbxassetid://10734907168",
+		["lucide-octagon"] = "rbxassetid://10734907361",
+		["lucide-option"] = "rbxassetid://10734907649",
+		["lucide-outdent"] = "rbxassetid://10734907933",
+		["lucide-package"] = "rbxassetid://10734909540",
+		["lucide-package-2"] = "rbxassetid://10734908151",
+		["lucide-package-check"] = "rbxassetid://10734908384",
+		["lucide-package-minus"] = "rbxassetid://10734908626",
+		["lucide-package-open"] = "rbxassetid://10734908793",
+		["lucide-package-plus"] = "rbxassetid://10734909016",
+		["lucide-package-search"] = "rbxassetid://10734909196",
+		["lucide-package-x"] = "rbxassetid://10734909375",
+		["lucide-paint-bucket"] = "rbxassetid://10734909847",
+		["lucide-paintbrush"] = "rbxassetid://10734910187",
+		["lucide-paintbrush-2"] = "rbxassetid://10734910030",
+		["lucide-palette"] = "rbxassetid://10734910430",
+		["lucide-palmtree"] = "rbxassetid://10734910680",
+		["lucide-paperclip"] = "rbxassetid://10734910927",
+		["lucide-party-popper"] = "rbxassetid://10734918735",
+		["lucide-pause"] = "rbxassetid://10734919336",
+		["lucide-pause-circle"] = "rbxassetid://10735024209",
+		["lucide-pause-octagon"] = "rbxassetid://10734919143",
+		["lucide-pen-tool"] = "rbxassetid://10734919503",
+		["lucide-pencil"] = "rbxassetid://10734919691",
+		["lucide-percent"] = "rbxassetid://10734919919",
+		["lucide-person-standing"] = "rbxassetid://10734920149",
+		["lucide-phone"] = "rbxassetid://10734921524",
+		["lucide-phone-call"] = "rbxassetid://10734920305",
+		["lucide-phone-forwarded"] = "rbxassetid://10734920508",
+		["lucide-phone-incoming"] = "rbxassetid://10734920694",
+		["lucide-phone-missed"] = "rbxassetid://10734920845",
+		["lucide-phone-off"] = "rbxassetid://10734921077",
+		["lucide-phone-outgoing"] = "rbxassetid://10734921288",
+		["lucide-pie-chart"] = "rbxassetid://10734921727",
+		["lucide-piggy-bank"] = "rbxassetid://10734921935",
+		["lucide-pin"] = "rbxassetid://10734922324",
+		["lucide-pin-off"] = "rbxassetid://10734922180",
+		["lucide-pipette"] = "rbxassetid://10734922497",
+		["lucide-pizza"] = "rbxassetid://10734922774",
+		["lucide-plane"] = "rbxassetid://10734922971",
+		["lucide-play"] = "rbxassetid://10734923549",
+		["lucide-play-circle"] = "rbxassetid://10734923214",
+		["lucide-plus"] = "rbxassetid://10734924532",
+		["lucide-plus-circle"] = "rbxassetid://10734923868",
+		["lucide-plus-square"] = "rbxassetid://10734924219",
+		["lucide-podcast"] = "rbxassetid://10734929553",
+		["lucide-pointer"] = "rbxassetid://10734929723",
+		["lucide-pound-sterling"] = "rbxassetid://10734929981",
+		["lucide-power"] = "rbxassetid://10734930466",
+		["lucide-power-off"] = "rbxassetid://10734930257",
+		["lucide-printer"] = "rbxassetid://10734930632",
+		["lucide-puzzle"] = "rbxassetid://10734930886",
+		["lucide-quote"] = "rbxassetid://10734931234",
+		["lucide-radio"] = "rbxassetid://10734931596",
+		["lucide-radio-receiver"] = "rbxassetid://10734931402",
+		["lucide-rectangle-horizontal"] = "rbxassetid://10734931777",
+		["lucide-rectangle-vertical"] = "rbxassetid://10734932081",
+		["lucide-recycle"] = "rbxassetid://10734932295",
+		["lucide-redo"] = "rbxassetid://10734932822",
+		["lucide-redo-2"] = "rbxassetid://10734932586",
+		["lucide-refresh-ccw"] = "rbxassetid://10734933056",
+		["lucide-refresh-cw"] = "rbxassetid://10734933222",
+		["lucide-refrigerator"] = "rbxassetid://10734933465",
+		["lucide-regex"] = "rbxassetid://10734933655",
+		["lucide-repeat"] = "rbxassetid://10734933966",
+		["lucide-repeat-1"] = "rbxassetid://10734933826",
+		["lucide-reply"] = "rbxassetid://10734934252",
+		["lucide-reply-all"] = "rbxassetid://10734934132",
+		["lucide-rewind"] = "rbxassetid://10734934347",
+		["lucide-rocket"] = "rbxassetid://10734934585",
+		["lucide-rocking-chair"] = "rbxassetid://10734939942",
+		["lucide-rotate-3d"] = "rbxassetid://10734940107",
+		["lucide-rotate-ccw"] = "rbxassetid://10734940376",
+		["lucide-rotate-cw"] = "rbxassetid://10734940654",
+		["lucide-rss"] = "rbxassetid://10734940825",
+		["lucide-ruler"] = "rbxassetid://10734941018",
+		["lucide-russian-ruble"] = "rbxassetid://10734941199",
+		["lucide-sailboat"] = "rbxassetid://10734941354",
+		["lucide-save"] = "rbxassetid://10734941499",
+		["lucide-scale"] = "rbxassetid://10734941912",
+		["lucide-scale-3d"] = "rbxassetid://10734941739",
+		["lucide-scaling"] = "rbxassetid://10734942072",
+		["lucide-scan"] = "rbxassetid://10734942565",
+		["lucide-scan-face"] = "rbxassetid://10734942198",
+		["lucide-scan-line"] = "rbxassetid://10734942351",
+		["lucide-scissors"] = "rbxassetid://10734942778",
+		["lucide-screen-share"] = "rbxassetid://10734943193",
+		["lucide-screen-share-off"] = "rbxassetid://10734942967",
+		["lucide-scroll"] = "rbxassetid://10734943448",
+		["lucide-search"] = "rbxassetid://10734943674",
+		["lucide-send"] = "rbxassetid://10734943902",
+		["lucide-separator-horizontal"] = "rbxassetid://10734944115",
+		["lucide-separator-vertical"] = "rbxassetid://10734944326",
+		["lucide-server"] = "rbxassetid://10734949856",
+		["lucide-server-cog"] = "rbxassetid://10734944444",
+		["lucide-server-crash"] = "rbxassetid://10734944554",
+		["lucide-server-off"] = "rbxassetid://10734944668",
+		["lucide-settings"] = "rbxassetid://10734950309",
+		["lucide-settings-2"] = "rbxassetid://10734950020",
+		["lucide-share"] = "rbxassetid://10734950813",
+		["lucide-share-2"] = "rbxassetid://10734950553",
+		["lucide-sheet"] = "rbxassetid://10734951038",
+		["lucide-shield"] = "rbxassetid://10734951847",
+		["lucide-shield-alert"] = "rbxassetid://10734951173",
+		["lucide-shield-check"] = "rbxassetid://10734951367",
+		["lucide-shield-close"] = "rbxassetid://10734951535",
+		["lucide-shield-off"] = "rbxassetid://10734951684",
+		["lucide-shirt"] = "rbxassetid://10734952036",
+		["lucide-shopping-bag"] = "rbxassetid://10734952273",
+		["lucide-shopping-cart"] = "rbxassetid://10734952479",
+		["lucide-shovel"] = "rbxassetid://10734952773",
+		["lucide-shower-head"] = "rbxassetid://10734952942",
+		["lucide-shrink"] = "rbxassetid://10734953073",
+		["lucide-shrub"] = "rbxassetid://10734953241",
+		["lucide-shuffle"] = "rbxassetid://10734953451",
+		["lucide-sidebar"] = "rbxassetid://10734954301",
+		["lucide-sidebar-close"] = "rbxassetid://10734953715",
+		["lucide-sidebar-open"] = "rbxassetid://10734954000",
+		["lucide-sigma"] = "rbxassetid://10734954538",
+		["lucide-signal"] = "rbxassetid://10734961133",
+		["lucide-signal-high"] = "rbxassetid://10734954807",
+		["lucide-signal-low"] = "rbxassetid://10734955080",
+		["lucide-signal-medium"] = "rbxassetid://10734955336",
+		["lucide-signal-zero"] = "rbxassetid://10734960878",
+		["lucide-siren"] = "rbxassetid://10734961284",
+		["lucide-skip-back"] = "rbxassetid://10734961526",
+		["lucide-skip-forward"] = "rbxassetid://10734961809",
+		["lucide-skull"] = "rbxassetid://10734962068",
+		["lucide-slack"] = "rbxassetid://10734962339",
+		["lucide-slash"] = "rbxassetid://10734962600",
+		["lucide-slice"] = "rbxassetid://10734963024",
+		["lucide-sliders"] = "rbxassetid://10734963400",
+		["lucide-sliders-horizontal"] = "rbxassetid://10734963191",
+		["lucide-smartphone"] = "rbxassetid://10734963940",
+		["lucide-smartphone-charging"] = "rbxassetid://10734963671",
+		["lucide-smile"] = "rbxassetid://10734964441",
+		["lucide-smile-plus"] = "rbxassetid://10734964188",
+		["lucide-snowflake"] = "rbxassetid://10734964600",
+		["lucide-sofa"] = "rbxassetid://10734964852",
+		["lucide-sort-asc"] = "rbxassetid://10734965115",
+		["lucide-sort-desc"] = "rbxassetid://10734965287",
+		["lucide-speaker"] = "rbxassetid://10734965419",
+		["lucide-sprout"] = "rbxassetid://10734965572",
+		["lucide-square"] = "rbxassetid://10734965702",
+		["lucide-star"] = "rbxassetid://10734966248",
+		["lucide-star-half"] = "rbxassetid://10734965897",
+		["lucide-star-off"] = "rbxassetid://10734966097",
+		["lucide-stethoscope"] = "rbxassetid://10734966384",
+		["lucide-sticker"] = "rbxassetid://10734972234",
+		["lucide-sticky-note"] = "rbxassetid://10734972463",
+		["lucide-stop-circle"] = "rbxassetid://10734972621",
+		["lucide-stretch-horizontal"] = "rbxassetid://10734972862",
+		["lucide-stretch-vertical"] = "rbxassetid://10734973130",
+		["lucide-strikethrough"] = "rbxassetid://10734973290",
+		["lucide-subscript"] = "rbxassetid://10734973457",
+		["lucide-sun"] = "rbxassetid://10734974297",
+		["lucide-sun-dim"] = "rbxassetid://10734973645",
+		["lucide-sun-medium"] = "rbxassetid://10734973778",
+		["lucide-sun-moon"] = "rbxassetid://10734973999",
+		["lucide-sun-snow"] = "rbxassetid://10734974130",
+		["lucide-sunrise"] = "rbxassetid://10734974522",
+		["lucide-sunset"] = "rbxassetid://10734974689",
+		["lucide-superscript"] = "rbxassetid://10734974850",
+		["lucide-swiss-franc"] = "rbxassetid://10734975024",
+		["lucide-switch-camera"] = "rbxassetid://10734975214",
+		["lucide-sword"] = "rbxassetid://10734975486",
+		["lucide-swords"] = "rbxassetid://10734975692",
+		["lucide-syringe"] = "rbxassetid://10734975932",
+		["lucide-table"] = "rbxassetid://10734976230",
+		["lucide-table-2"] = "rbxassetid://10734976097",
+		["lucide-tablet"] = "rbxassetid://10734976394",
+		["lucide-tag"] = "rbxassetid://10734976528",
+		["lucide-tags"] = "rbxassetid://10734976739",
+		["lucide-target"] = "rbxassetid://10734977012",
+		["lucide-tent"] = "rbxassetid://10734981750",
+		["lucide-terminal"] = "rbxassetid://10734982144",
+		["lucide-terminal-square"] = "rbxassetid://10734981995",
+		["lucide-text-cursor"] = "rbxassetid://10734982395",
+		["lucide-text-cursor-input"] = "rbxassetid://10734982297",
+		["lucide-thermometer"] = "rbxassetid://10734983134",
+		["lucide-thermometer-snowflake"] = "rbxassetid://10734982571",
+		["lucide-thermometer-sun"] = "rbxassetid://10734982771",
+		["lucide-thumbs-down"] = "rbxassetid://10734983359",
+		["lucide-thumbs-up"] = "rbxassetid://10734983629",
+		["lucide-ticket"] = "rbxassetid://10734983868",
+		["lucide-timer"] = "rbxassetid://10734984606",
+		["lucide-timer-off"] = "rbxassetid://10734984138",
+		["lucide-timer-reset"] = "rbxassetid://10734984355",
+		["lucide-toggle-left"] = "rbxassetid://10734984834",
+		["lucide-toggle-right"] = "rbxassetid://10734985040",
+		["lucide-tornado"] = "rbxassetid://10734985247",
+		["lucide-toy-brick"] = "rbxassetid://10747361919",
+		["lucide-train"] = "rbxassetid://10747362105",
+		["lucide-trash"] = "rbxassetid://10747362393",
+		["lucide-trash-2"] = "rbxassetid://10747362241",
+		["lucide-tree-deciduous"] = "rbxassetid://10747362534",
+		["lucide-tree-pine"] = "rbxassetid://10747362748",
+		["lucide-trees"] = "rbxassetid://10747363016",
+		["lucide-trending-down"] = "rbxassetid://10747363205",
+		["lucide-trending-up"] = "rbxassetid://10747363465",
+		["lucide-triangle"] = "rbxassetid://10747363621",
+		["lucide-trophy"] = "rbxassetid://10747363809",
+		["lucide-truck"] = "rbxassetid://10747364031",
+		["lucide-tv"] = "rbxassetid://10747364593",
+		["lucide-tv-2"] = "rbxassetid://10747364302",
+		["lucide-type"] = "rbxassetid://10747364761",
+		["lucide-umbrella"] = "rbxassetid://10747364971",
+		["lucide-underline"] = "rbxassetid://10747365191",
+		["lucide-undo"] = "rbxassetid://10747365484",
+		["lucide-undo-2"] = "rbxassetid://10747365359",
+		["lucide-unlink"] = "rbxassetid://10747365771",
+		["lucide-unlink-2"] = "rbxassetid://10747397871",
+		["lucide-unlock"] = "rbxassetid://10747366027",
+		["lucide-upload"] = "rbxassetid://10747366434",
+		["lucide-upload-cloud"] = "rbxassetid://10747366266",
+		["lucide-usb"] = "rbxassetid://10747366606",
+		["lucide-user"] = "rbxassetid://10747373176",
+		["lucide-user-check"] = "rbxassetid://10747371901",
+		["lucide-user-cog"] = "rbxassetid://10747372167",
+		["lucide-user-minus"] = "rbxassetid://10747372346",
+		["lucide-user-plus"] = "rbxassetid://10747372702",
+		["lucide-user-x"] = "rbxassetid://10747372992",
+		["lucide-users"] = "rbxassetid://10747373426",
+		["lucide-utensils"] = "rbxassetid://10747373821",
+		["lucide-utensils-crossed"] = "rbxassetid://10747373629",
+		["lucide-venetian-mask"] = "rbxassetid://10747374003",
+		["lucide-verified"] = "rbxassetid://10747374131",
+		["lucide-vibrate"] = "rbxassetid://10747374489",
+		["lucide-vibrate-off"] = "rbxassetid://10747374269",
+		["lucide-video"] = "rbxassetid://10747374938",
+		["lucide-video-off"] = "rbxassetid://10747374721",
+		["lucide-view"] = "rbxassetid://10747375132",
+		["lucide-voicemail"] = "rbxassetid://10747375281",
+		["lucide-volume"] = "rbxassetid://10747376008",
+		["lucide-volume-1"] = "rbxassetid://10747375450",
+		["lucide-volume-2"] = "rbxassetid://10747375679",
+		["lucide-volume-x"] = "rbxassetid://10747375880",
+		["lucide-wallet"] = "rbxassetid://10747376205",
+		["lucide-wand"] = "rbxassetid://10747376565",
+		["lucide-wand-2"] = "rbxassetid://10747376349",
+		["lucide-watch"] = "rbxassetid://10747376722",
+		["lucide-waves"] = "rbxassetid://10747376931",
+		["lucide-webcam"] = "rbxassetid://10747381992",
+		["lucide-wifi"] = "rbxassetid://10747382504",
+		["lucide-wifi-off"] = "rbxassetid://10747382268",
+		["lucide-wind"] = "rbxassetid://10747382750",
+		["lucide-wrap-text"] = "rbxassetid://10747383065",
+		["lucide-wrench"] = "rbxassetid://10747383470",
+		["lucide-x"] = "rbxassetid://10747384394",
+		["lucide-x-circle"] = "rbxassetid://10747383819",
+		["lucide-x-octagon"] = "rbxassetid://10747384037",
+		["lucide-x-square"] = "rbxassetid://10747384217",
+		["lucide-zoom-in"] = "rbxassetid://10747384552",
+		["lucide-zoom-out"] = "rbxassetid://10747384679",
+	
+}
+FluentIcons["lucide-user-round"] = FluentIcons["lucide-user"]
+
+
+local function GetIcon(name)
+    if not name or name == "" then return "" end
+    if string.find(name, "rbxassetid://") then return name end
+    if string.find(name, "http") then return name end
+    
+    if FluentIcons then
+        local iconId = FluentIcons["lucide-" .. name] or FluentIcons[name]
+        if iconId then return iconId end
+    end
+    return "rbxassetid://10723407389" -- fallback to default settings icon if not found
+end
+ do
+  Custom.ColorRGB = Color3.fromRGB(255, 255, 255)
+
+  function Custom:Create(Name, Properties, Parent)
+    local _instance = Instance.new(Name)
+
+    if _instance:IsA("GuiBase2d") then
+      _instance.AutoLocalize = false
+    end
+
+    for i, v in pairs(Properties) do
+      _instance[i] = v
+    end
+
+    if Parent then
+      _instance.Parent = Parent
+    end
+
+    return _instance
+  end
+
+  function Custom:ApplyCardStyle(frame, radius)
+    frame.BackgroundColor3 = Color3.fromRGB(26, 26, 30)
+    frame.BackgroundTransparency = 0.14
+    frame.BorderSizePixel = 0
+
+    self:Create("UICorner", {
+      CornerRadius = UDim.new(0, radius or 6)
+    }, frame)
+
+    return self:Create("UIStroke", {
+      Color = Color3.fromRGB(255, 255, 255),
+      Thickness = 1,
+      Transparency = 0.92,
+      ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    }, frame)
+  end
+
+  function Custom:ApplyPillStyle(frame, radius)
+    frame.BackgroundColor3 = Color3.fromRGB(16, 16, 19)
+    frame.BackgroundTransparency = 0.1
+    frame.BorderSizePixel = 0
+
+    self:Create("UICorner", {
+      CornerRadius = UDim.new(0, radius or 6)
+    }, frame)
+
+    return self:Create("UIStroke", {
+      Color = Color3.fromRGB(255, 255, 255),
+      Thickness = 1,
+      Transparency = 0.82,
+      ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    }, frame)
+  end
+
+  function Custom:BindHoverHighlight(trigger, targetFrame, targetStroke, normalBgT, hoverBgT, normalStrokeT, hoverStrokeT)
+    local hoverInfo = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    trigger.MouseEnter:Connect(function()
+      if targetFrame and hoverBgT ~= nil then
+        TweenService:Create(targetFrame, hoverInfo, { BackgroundTransparency = hoverBgT }):Play()
+      end
+      if targetStroke and hoverStrokeT ~= nil then
+        TweenService:Create(targetStroke, hoverInfo, { Transparency = hoverStrokeT }):Play()
+      end
+    end)
+    trigger.MouseLeave:Connect(function()
+      if targetFrame and normalBgT ~= nil then
+        TweenService:Create(targetFrame, hoverInfo, { BackgroundTransparency = normalBgT }):Play()
+      end
+      if targetStroke and normalStrokeT ~= nil then
+        TweenService:Create(targetStroke, hoverInfo, { Transparency = normalStrokeT }):Play()
+      end
+    end)
+  end
+
+  function Custom:EnabledAFK()
+    local sharedEnv = (type(getgenv) == "function" and getgenv()) or _G
+    if typeof(sharedEnv._DynticSpeedHubAfkConn) == "RBXScriptConnection" then
+      pcall(function()
+        sharedEnv._DynticSpeedHubAfkConn:Disconnect()
+      end)
+      sharedEnv._DynticSpeedHubAfkConn = nil
+    end
+
+    if Player then
+      sharedEnv._DynticSpeedHubAfkConn = Player.Idled:Connect(function()
+        local cam = workspace.CurrentCamera
+        local cframe = cam and cam.CFrame or CFrame.new()
+        VirtualUser:CaptureController()
+        VirtualUser:Button2Down(Vector2.new(0, 0), cframe)
+        task.wait(1)
+        VirtualUser:Button2Up(Vector2.new(0, 0), cframe)
+      end)
+    end
+  end
+end
+
+Custom:EnabledAFK()
+
+local function OpenClose()
+  local TargetParent = GetSafeGuiParent()
+  if TargetParent:FindFirstChild("Dyntic_SpeedHubX_Logo") then
+      TargetParent:FindFirstChild("Dyntic_SpeedHubX_Logo"):Destroy()
+  end
+  local ScreenGui = Custom:Create("ScreenGui", {
+    Name = "Dyntic_SpeedHubX_Logo",
+    AutoLocalize = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+  }, TargetParent)
+
+  local Close_ImageButton = Custom:Create("ImageButton", {
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BorderColor3 = Color3.fromRGB(255, 0, 0),
+    BackgroundTransparency = 1,
+    Position = UDim2.new(0.1021, 0, 0.0743, 0),
+    Size = UDim2.new(0, 59, 0, 49),
+    Image = "rbxassetid://96768511234361",
+    Visible = false,
+  }, ScreenGui)
+
+  local UICorner = Custom:Create("UICorner", {
+    Name = "MainCorner",
+    CornerRadius = UDim.new(0, 9),
+  }, Close_ImageButton)
+  
+  local UIStroke = Custom:Create("UIStroke", {
+    Color = Color3.fromRGB(128, 128, 128),
+    Thickness = 1,
+    Transparency = 0.5,
+    ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+  }, Close_ImageButton)
+
+  local dragging, dragStart, startPos = false, nil, nil
+
+  local function UpdateDraggable(input)
+    local delta = input.Position - dragStart
+    Close_ImageButton.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+  end
+
+  Close_ImageButton.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+      dragging = true
+      dragStart = input.Position
+      startPos = Close_ImageButton.Position
+
+      input.Changed:Connect(function()
+        if input.UserInputState == Enum.UserInputState.End then
+          dragging = false
+        end
+      end)
+    end
+  end)
+
+  Close_ImageButton.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+      UpdateDraggable(input)
+    end
+  end)
+
+  return Close_ImageButton
+end
+
+local Open_Close = OpenClose()
+
+local function MakeDraggable(topbarobject, object)
+  local dragging, dragStart, startPos = false, nil, nil
+
+  local function UpdatePos(input)
+    local delta = input.Position - dragStart
+    local newPos = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    object.Position = newPos
+  end
+
+  topbarobject.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+      dragging = true
+      dragStart = input.Position
+      startPos = object.Position
+
+      input.Changed:Connect(function()
+        if input.UserInputState == Enum.UserInputState.End then
+          dragging = false
+        end
+      end)
+    end
+  end)
+
+  topbarobject.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+      UpdatePos(input)
+    end
+  end)
+end
+
+function CircleClick(Button, X, Y)
+	task.spawn(function()
+		Button.ClipsDescendants = true
+		
+		local Circle = Instance.new("ImageLabel")
+		Circle.Image = "rbxassetid://106471194043211"
+		Circle.ImageColor3 = Color3.fromRGB(80, 80, 80)
+		Circle.ImageTransparency = 0.8999999761581421
+		Circle.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+		Circle.BackgroundTransparency = 1
+		Circle.ZIndex = 10
+		Circle.Name = "Circle"
+		Circle.Parent = Button
+		
+		local NewX = X - Button.AbsolutePosition.X
+		local NewY = Y - Button.AbsolutePosition.Y
+		Circle.Position = UDim2.new(0, NewX, 0, NewY)
+
+		local Size = math.max(Button.AbsoluteSize.X, Button.AbsoluteSize.Y) * 1.5
+
+		local Time = 0.5
+		local TweenInfo = TweenInfo.new(Time, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+		local Tween = TweenService:Create(Circle, TweenInfo, {
+			Size = UDim2.new(0, Size, 0, Size),
+			Position = UDim2.new(0.5, -Size/2, 0.5, -Size/2)
+		})
+		
+		Tween:Play()
+		
+		Tween.Completed:Connect(function()
+			for i = 1, 10 do
+				Circle.ImageTransparency = Circle.ImageTransparency + 0.01
+				task.wait(Time / 10)
+			end
+			Circle:Destroy()
+		end)
+	end)
+end
+
+local Speed_Library, Notification = {}, {}
+
+Speed_Library.Unloaded = false
+
+function Speed_Library:SetNotification(Config)
+  local Title = Config[1] or Config.Title or ""
+  local Description = Config[2] or Config.Description or ""
+	local Content = Config[3] or Config.Content or ""
+  local Time = Config[5] or Config.Time or 0.5
+  local Delay = Config[6] or Config.Delay or 5
+
+  local NotificationGui = Custom:Create("ScreenGui", {
+    AutoLocalize = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+  }, GetSafeGuiParent())
+
+  local NotificationLayout = Custom:Create("Frame", {
+    AnchorPoint = Vector2.new(1, 1),
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.999,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(1, -30, 1, -30),
+    Size = UDim2.new(0, 320, 1, 0),
+    Name = "NotificationLayout"
+  }, NotificationGui)
+
+  local Count = 0
+
+  NotificationLayout.ChildRemoved:Connect(function()
+    Count = 0
+    local tweenInfo = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+    
+    for _, v in ipairs(NotificationLayout:GetChildren()) do
+      local NewPOS = UDim2.new(0, 0, 1, -((v.Size.Y.Offset + 12) * Count))
+      local tween = TweenService:Create(v, tweenInfo, {Position = NewPOS})
+      tween:Play()
+      Count = Count + 1
+    end
+  end)
+
+  local _Count = 0
+  for _, v in ipairs(NotificationLayout:GetChildren()) do
+    _Count = -(v.Position.Y.Offset) + v.Size.Y.Offset + 12
+  end
+
+  local NotificationFrame = Custom:Create("Frame", {
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 0, 150),
+    Name = "NotificationFrame",
+    BackgroundTransparency = 1,
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, 0, 1, -(_Count))
+  }, NotificationLayout)
+
+  local NotificationFrameReal = Custom:Create("Frame", {
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(0, 400, 0, 0),
+    Size = UDim2.new(1, 0, 1, 0),
+    Name = "NotificationFrameReal"
+  }, NotificationFrame)
+
+  Custom:Create("UICorner", {
+    CornerRadius = UDim.new(0, 8)
+  }, NotificationFrameReal)
+
+  local DropShadowHolder = Custom:Create("Frame", {
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 1, 0),
+    ZIndex = 0,
+    Name = "DropShadowHolder",
+    Parent = NotificationFrameReal
+  })
+
+  local DropShadow = Custom:Create("ImageLabel", {
+    Image = "",
+    ImageColor3 = Color3.fromRGB(0, 0, 0),
+    ImageTransparency = 0.5,
+    ScaleType = Enum.ScaleType.Slice,
+    SliceCenter = Rect.new(49, 49, 450, 450),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Position = UDim2.new(0.5, 0, 0.5, 0),
+    Size = UDim2.new(1, 47, 1, 47),
+    ZIndex = 0,
+    Name = "DropShadow",
+    Parent = DropShadowHolder
+  })
+ 
+  local Top = Custom:Create("Frame", {
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BackgroundTransparency = 0.999,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 0, 36),
+    Name = "Top",
+    Parent = NotificationFrameReal
+  })
+
+  local TextLabel = Custom:Create("TextLabel", {
+    Font = Enum.Font.GothamBold,
+    Text = Title,
+    TextColor3 = Color3.fromRGB(255, 255, 255),
+    TextSize = 14,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.999,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 1, 0),
+    Position = UDim2.new(0, 10, 0, 0),
+    Parent = Top
+  })
+
+  Custom:Create("UIStroke", {
+    Color = Color3.fromRGB(255, 255, 255),
+    Thickness = 0.3,
+    Parent = TextLabel
+  })
+
+  Custom:Create("UICorner", {
+    Parent = Top,
+    CornerRadius = UDim.new(0, 5)
+  })
+
+  local TextLabel1 = Custom:Create("TextLabel", {
+    Font = Enum.Font.GothamBold,
+    Text = Description,
+    TextColor3 = Custom.ColorRGB,
+    TextSize = 14,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.999,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 1, 0),
+    Position = UDim2.new(0, TextLabel.TextBounds.X + 15, 0, 0),
+    Parent = Top
+  })
+
+  Custom:Create("UIStroke", {
+    Color = Custom.ColorRGB,
+    Thickness = 0.4,
+    Parent = TextLabel1
+  })
+
+  local Close = Custom:Create("TextButton", {
+    Font = Enum.Font.SourceSans,
+    Text = "X",
+    TextColor3 = Color3.fromRGB(255, 255, 255),
+    TextSize = 18,
+    AnchorPoint = Vector2.new(1, 0.5),
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.999,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(1, -5, 0.5, 0),
+    Size = UDim2.new(0, 25, 0, 25),
+    Name = "Close",
+    Parent = Top
+  })
+
+  local TextLabel2 = Custom:Create("TextLabel", {
+    Font = Enum.Font.GothamBold,
+    TextColor3 = Color3.fromRGB(255, 255, 255),
+    TextSize = 13,
+    Text = Content,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextYAlignment = Enum.TextYAlignment.Top,
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.999,
+    TextColor3 = Color3.fromRGB(150, 150, 150),
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(0, 10, 0, 27),
+    Size = UDim2.new(1, -20, 0, 13),
+    Parent = NotificationFrameReal
+  })
+
+  TextLabel2.Size = UDim2.new(1, -20, 0, 13 + (13 * (TextLabel2.TextBounds.X // TextLabel2.AbsoluteSize.X)))
+  TextLabel2.TextWrapped = true
+
+  if TextLabel2.AbsoluteSize.Y < 27 then
+    NotificationFrame.Size = UDim2.new(1, 0, 0, 65)
+  else
+    NotificationFrame.Size = UDim2.new(1, 0, 0, TextLabel2.AbsoluteSize.Y + 40)
+  end
+
+  local Waitted = false
+
+  function Notification:Close()
+    if Waitted then return false end
+    Waitted = true
+
+    local tween = TweenService:Create(NotificationFrameReal,TweenInfo.new(tonumber(Time), Enum.EasingStyle.Back, Enum.EasingDirection.InOut),{Position = UDim2.new(0, 400, 0, 0)})
+    tween:Play()
+
+    task.wait(tonumber(Time) / 1.2)
+
+    if NotificationGui and NotificationGui.Parent then
+      NotificationGui:Destroy()
+    end
+
+    Waitted = false
+  end
+
+  Close.Activated:Connect(function()
+    Notification:Close()
+	end)
+
+  TweenService:Create(NotificationFrameReal, TweenInfo.new(tonumber(Time), Enum.EasingStyle.Back, Enum.EasingDirection.InOut), {Position = UDim2.new(0, 0, 0, 0)} ):Play()
+  task.spawn(function()
+    task.wait(tonumber(Delay) or 5)
+    Notification:Close()
+  end)
+
+  return Notification
+end
+
+function Speed_Library:CreateWindow(Config)
+  local Title = Config[1] or Config.Title or ""
+  local Description = Config[2] or Config.Description or ""
+  local TabWidth = Config[3] or Config["Tab Width"] or 120
+  local SizeUi = Config[4] or Config.SizeUi or UDim2.fromOffset(550, 315)
+
+  local Funcs = {}
+  local Tabs = {}
+
+  local TargetParent = GetSafeGuiParent()
+  if TargetParent:FindFirstChild("Dyntic_SpeedHubX") then
+      TargetParent:FindFirstChild("Dyntic_SpeedHubX"):Destroy()
+  end
+  local SpeedHubXGui = Custom:Create("ScreenGui", {
+    Name = "Dyntic_SpeedHubX",
+    AutoLocalize = false,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+  }, TargetParent)
+
+  local DropShadowHolder = Custom:Create("Frame", {
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Size = SizeUi,
+    ZIndex = 0,
+    Name = "DropShadowHolder",
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.new(0.5, 0, 0.5, 0)
+  }, SpeedHubXGui)
+  local MainScale = Custom:Create("UIScale", {
+    Scale = 0
+  }, DropShadowHolder)
+
+  -- Initial pop-in animation
+  local initTweenInfo = TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+  local initTween = TweenService:Create(MainScale, initTweenInfo, {Scale = 1})
+  initTween:Play()
+
+
+  local DropShadow = Custom:Create("ImageLabel", {
+    Image = "",
+    ImageColor3 = Color3.fromRGB(15, 15, 15),
+    ImageTransparency = 0.5,
+    ScaleType = Enum.ScaleType.Slice,
+    SliceCenter = Rect.new(49, 49, 450, 450),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Position = UDim2.new(0.5, 0, 0.5, 0),
+    Size = SizeUi,
+    ZIndex = 0,
+    Name = "DropShadow"
+  }, DropShadowHolder)
+
+  local Main = Custom:Create("Frame", {
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundColor3 = Color3.fromRGB(15, 15, 17),
+    BackgroundTransparency = 0.08,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(0.5, 0, 0.5, 0),
+    Size = SizeUi,
+    Name = "Main"
+  }, DropShadow)
+
+  Custom:Create("UICorner", {
+    CornerRadius = UDim.new(0, 8)
+  }, Main)
+
+  Custom:Create("UIStroke", {
+    Color = Color3.fromRGB(255, 255, 255),
+    Thickness = 1.2,
+    Transparency = 0.85
+  }, Main)
+
+  local Top = Custom:Create("Frame", {
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BackgroundTransparency = 0.9990000128746033,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 0, 38),
+    Name = "Top"
+  }, Main)
+
+  local TextLabel = Custom:Create("TextLabel", {
+    Font = Enum.Font.GothamBold,
+    Text = Title,
+    TextColor3 = Color3.fromRGB(255, 255, 255),
+    TextSize = 14,
+    TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.9990000128746033,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, -100, 1, 0),
+    Position = UDim2.new(0, 10, 0, 0)
+  }, Top)
+
+  Custom:Create("UICorner", {}, Top)
+
+  local titleTextWidth = TextLabel.TextBounds.X
+  local okBounds, titleBounds = pcall(function()
+    return TextService:GetTextSize(Title, 14, Enum.Font.GothamBold, Vector2.new(2000, 38))
+  end)
+  if okBounds and titleBounds then
+    titleTextWidth = titleBounds.X
+  end
+
+  local TextLabel1 = Custom:Create("TextLabel", {
+    Font = Enum.Font.GothamBold,
+    Text = Description,
+    TextColor3 = Custom.ColorRGB,
+    TextSize = 14,
+    TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.9990000128746033,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, -(titleTextWidth + 104), 1, 0),
+    Position = UDim2.new(0, titleTextWidth + 15, 0, 0)
+  }, Top)
+
+  Custom:Create("UIStroke", {
+    Color = Custom.ColorRGB,
+    Thickness = 0.4
+  }, TextLabel1)
+
+  local Close = Custom:Create("TextButton", {
+    Font = Enum.Font.GothamBold,
+    Text = "X",
+    TextColor3 = Color3.fromRGB(235, 235, 240),
+    TextSize = 13,
+    AnchorPoint = Vector2.new(1, 0.5),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BackgroundTransparency = 0.999,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(1, -8, 0.5, 0),
+    Size = UDim2.new(0, 26, 0, 26),
+    Name = "Close"
+  }, Top)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, Close)
+  Close.MouseEnter:Connect(function()
+    TweenService:Create(Close, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(220, 65, 70), BackgroundTransparency = 0.25, TextColor3 = Color3.fromRGB(255, 255, 255) }):Play()
+  end)
+  Close.MouseLeave:Connect(function()
+    TweenService:Create(Close, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(255, 255, 255), BackgroundTransparency = 0.999, TextColor3 = Color3.fromRGB(235, 235, 240) }):Play()
+  end)
+
+  local Min = Custom:Create("TextButton", {
+    Font = Enum.Font.GothamBold,
+    Text = "-",
+    TextColor3 = Color3.fromRGB(235, 235, 240),
+    TextSize = 16,
+    AnchorPoint = Vector2.new(1, 0.5),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BackgroundTransparency = 0.999,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(1, -38, 0.5, 0),
+    Size = UDim2.new(0, 26, 0, 26),
+    Name = "Min"
+  }, Top)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, Min)
+  Custom:BindHoverHighlight(Min, Min, nil, 0.999, 0.90, nil, nil)
+
+  local LayersTab = Custom:Create("Frame", {
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.9990000128746033,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(0, 9, 0, 50),
+    Size = UDim2.new(0, TabWidth, 1, -59),
+    Name = "LayersTab"
+  }, Main)
+
+  Custom:Create("UICorner", {
+    CornerRadius = UDim.new(0, 2)
+  }, LayersTab)
+
+  Custom:Create("Frame", {
+    AnchorPoint = Vector2.new(0.5, 0),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BackgroundTransparency = 0.92,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(0.5, 0, 0, 38),
+    Size = UDim2.new(1, 0, 0, 1),
+    Name = "DecideFrame"
+  }, Main)
+
+  local Layers = Custom:Create("Frame", {
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.9990000128746033,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Position = UDim2.new(0, TabWidth + 18, 0, 50),
+    Size = UDim2.new(1, -(TabWidth + 9 + 18), 1, -59),
+    Name = "Layers"
+  }, Main)
+
+  Custom:Create("UICorner", {
+    CornerRadius = UDim.new(0, 2)
+  }, Layers)
+
+  local NameTab = Custom:Create("TextLabel", {
+    Font = Enum.Font.GothamBold,
+    Text = "",
+    TextColor3 = Color3.fromRGB(255, 255, 255),
+    TextSize = 24,
+    TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.9990000128746033,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 0, 30),
+    Name = "NameTab"
+  }, Layers)
+
+  local LayersReal = Custom:Create("Frame", {
+    AnchorPoint = Vector2.new(0, 1),
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.9990000128746033,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    ClipsDescendants = true,
+    Position = UDim2.new(0, 0, 1, 0),
+    Size = UDim2.new(1, 0, 1, -33),
+    Name = "LayersReal"
+  }, Layers)
+
+  local LayersFolder = Custom:Create("Folder", {
+    Name = "LayersFolder"
+  }, LayersReal)
+
+  local LayersPageLayout = Custom:Create("UIPageLayout", {
+    SortOrder = Enum.SortOrder.LayoutOrder,
+    Name = "LayersPageLayout",
+    TweenTime = 0.5,
+    EasingDirection = Enum.EasingDirection.InOut,
+    EasingStyle = Enum.EasingStyle.Quad,
+    ScrollWheelInputEnabled = false,
+    TouchInputEnabled = false,
+    GamepadInputEnabled = false
+  }, LayersFolder)
+
+  local ScrollTab = Custom:Create("ScrollingFrame", {
+    CanvasSize = UDim2.new(0, 0, 0, 0),
+    ScrollBarImageColor3 = Color3.fromRGB(0, 0, 0),
+    ScrollBarImageTransparency = 1,
+    ScrollBarThickness = 0,
+    Active = true,
+    BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+    BackgroundTransparency = 0.9990000128746033,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 1, -10),
+    Name = "ScrollTab"
+  }, LayersTab)
+
+  local UIListLayout = Custom:Create("UIListLayout", {
+    Padding = UDim.new(0, 3),
+    SortOrder = Enum.SortOrder.LayoutOrder
+  }, ScrollTab)
+
+  local TabHeight = 33
+  local CountTab = 0
+  local CountDropdown = 0
+
+  local function UpdateSize()
+    local totalHeight = 0
+    local itemCount = 0
+
+    for _, v in pairs(ScrollTab:GetChildren()) do
+      if v:IsA("GuiObject") and v.Name ~= "UIListLayout" then
+        totalHeight = totalHeight + v.Size.Y.Offset
+        itemCount = itemCount + 1
+      end
+    end
+
+    if itemCount > 1 then
+      totalHeight = totalHeight + (itemCount - 1) * 3
+    end
+
+    ScrollTab.CanvasSize = UDim2.new(0, 0, 0, totalHeight)
+  end
+
+  local function RecalcTabHeight()
+    if type(CountTab) ~= "number" or CountTab <= 0 then return end
+    local currentScale = MainScale and MainScale.Scale or 1
+    if not DropShadowHolder.Visible or currentScale < 0.95 then return end
+
+    local available = math.floor((ScrollTab.AbsoluteSize.Y / currentScale) + 0.5)
+    if not available or available <= 0 then return end
+
+    if CountTab * 33 <= available then
+      TabHeight = 33
+    else
+      TabHeight = math.max(22, math.floor((available - (CountTab - 1) * 3) / CountTab))
+    end
+
+    local activeOrder = 0
+    if LayersPageLayout and LayersPageLayout.CurrentPage then
+      activeOrder = tonumber(LayersPageLayout.CurrentPage.LayoutOrder) or 0
+    end
+
+    for _, child in pairs(ScrollTab:GetChildren()) do
+      if child.Name == "Tab" then
+        child.Size = UDim2.new(1, 0, 0, TabHeight)
+
+        local chooseFrame = nil
+        for _, sub in pairs(child:GetChildren()) do
+          if sub.Name == "ChooseFrame" then
+            chooseFrame = sub
+            break
+          end
+        end
+        if chooseFrame then
+          chooseFrame.Position = UDim2.new(0, 2, 0, math.floor(TabHeight * 0.3) + (TabHeight + 3) * activeOrder)
+          chooseFrame.Size = UDim2.new(0, 2, 0, math.floor(TabHeight * 0.4))
+        end
+      end
+    end
+
+    UpdateSize()
+  end
+
+  local isWindowOpen = true
+  local isRestoringScroll = false
+  local activeWindowTween = initTween
+  local windowAnimConn = nil
+  local trackedScrollFrames = {}
+
+  local function getReadyScale()
+    if not DropShadowHolder.Visible then return nil end
+    local currentScale = MainScale and MainScale.Scale or 1
+    if currentScale < 0.95 then return nil end
+    return currentScale
+  end
+
+  local function bindItemResize(itemFrame, titleLabel, contentLabel, opts)
+    local lastWidth = 0
+    local wrappedOpts = {
+      widthOffset = opts.widthOffset,
+      minContentHeight = opts.minContentHeight,
+      contentGap = opts.contentGap,
+      minFrameHeight = opts.minFrameHeight,
+      emptyFrameHeight = opts.emptyFrameHeight,
+      hideWhenEmpty = opts.hideWhenEmpty,
+      centerTitleWhenEmpty = opts.centerTitleWhenEmpty,
+      onMeasuredWidth = function(w)
+        lastWidth = w
+      end
+    }
+
+    local function apply(useScale)
+      wrappedOpts.uiScale = useScale
+      wrappedOpts.fallbackWidth = lastWidth
+      wrappedOpts.extraHeight = opts.extraHeightFn and opts.extraHeightFn() or 0
+      return ResizeCardItem(itemFrame, titleLabel, contentLabel, wrappedOpts)
+    end
+
+    apply(getReadyScale())
+
+    titleLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+      local scale = getReadyScale()
+      if not scale then return end
+      if apply(scale) and opts.onResized then
+        opts.onResized()
+      end
+    end)
+
+    return function()
+      local changed = apply(getReadyScale())
+      if changed and opts.onResized then
+        opts.onResized()
+      end
+    end
+  end
+
+  local function getMaxScroll(scrollFrame)
+    return Vector2.new(
+      math.max(0, scrollFrame.AbsoluteCanvasSize.X - scrollFrame.AbsoluteWindowSize.X),
+      math.max(0, scrollFrame.AbsoluteCanvasSize.Y - scrollFrame.AbsoluteWindowSize.Y)
+    )
+  end
+
+  local function captureScrollState(scrollFrame, entry)
+    local currentScale = MainScale and MainScale.Scale or 1
+    if not isWindowOpen or isRestoringScroll or not DropShadowHolder.Visible or currentScale < 0.98 then
+      return
+    end
+    local pos = scrollFrame.CanvasPosition
+    local maxScroll = getMaxScroll(scrollFrame)
+    if currentScale ~= 1 and currentScale > 0 then
+      pos = pos / currentScale
+      maxScroll = maxScroll / currentScale
+    end
+    entry.pos = pos
+    entry.maxScroll = maxScroll
+  end
+
+  local function snapshotAllScrollStates()
+    for scrollFrame, entry in pairs(trackedScrollFrames) do
+      if scrollFrame and scrollFrame.Parent then
+        captureScrollState(scrollFrame, entry)
+      end
+    end
+  end
+
+  local function refreshAllScrollFrames()
+    for scrollFrame, entry in pairs(trackedScrollFrames) do
+      if scrollFrame and scrollFrame.Parent and entry.refreshFn then
+        entry.refreshFn()
+      end
+    end
+  end
+
+  local function applyProportionalScroll()
+    local wasRestoring = isRestoringScroll
+    isRestoringScroll = true
+    local currentScale = MainScale and MainScale.Scale or 1
+    for scrollFrame, entry in pairs(trackedScrollFrames) do
+      if scrollFrame and scrollFrame.Parent then
+        local savedPos = entry.pos
+        if savedPos.X > 0 or savedPos.Y > 0 then
+          local curMax = getMaxScroll(scrollFrame)
+          local targetX = 0
+          local targetY = 0
+          if entry.maxScroll.X > 0 then
+            targetX = (savedPos.X / entry.maxScroll.X) * curMax.X
+          elseif savedPos.X > 0 and currentScale > 0 then
+            targetX = savedPos.X * currentScale
+          end
+          if entry.maxScroll.Y > 0 then
+            targetY = (savedPos.Y / entry.maxScroll.Y) * curMax.Y
+          elseif savedPos.Y > 0 and currentScale > 0 then
+            targetY = savedPos.Y * currentScale
+          end
+          scrollFrame.CanvasPosition = Vector2.new(targetX, targetY)
+        end
+      end
+    end
+    isRestoringScroll = wasRestoring
+  end
+
+  local function applyExactScroll()
+    local wasRestoring = isRestoringScroll
+    isRestoringScroll = true
+    for scrollFrame, entry in pairs(trackedScrollFrames) do
+      if scrollFrame and scrollFrame.Parent and scrollFrame.CanvasPosition ~= entry.pos then
+        scrollFrame.CanvasPosition = entry.pos
+      end
+    end
+    isRestoringScroll = wasRestoring
+  end
+
+  local function stopWindowAnimTracking()
+    if windowAnimConn then
+      windowAnimConn:Disconnect()
+      windowAnimConn = nil
+    end
+  end
+
+  local function startWindowAnimTracking()
+    stopWindowAnimTracking()
+    windowAnimConn = RunService.RenderStepped:Connect(function()
+      if not DropShadowHolder or not DropShadowHolder.Parent then
+        stopWindowAnimTracking()
+        return
+      end
+      if not DropShadowHolder.Visible then return end
+      applyProportionalScroll()
+    end)
+  end
+
+  local function registerScrollFrame(scrollFrame, refreshFn)
+    local entry = {
+      frame = scrollFrame,
+      pos = scrollFrame.CanvasPosition,
+      maxScroll = getMaxScroll(scrollFrame),
+      refreshFn = refreshFn
+    }
+    trackedScrollFrames[scrollFrame] = entry
+
+    scrollFrame:GetPropertyChangedSignal("CanvasPosition"):Connect(function()
+      captureScrollState(scrollFrame, entry)
+    end)
+
+    scrollFrame.Destroying:Connect(function()
+      trackedScrollFrames[scrollFrame] = nil
+    end)
+  end
+
+  local function resetScrollState(scrollFrame)
+    local entry = trackedScrollFrames[scrollFrame]
+    if entry then
+      entry.pos = Vector2.new(0, 0)
+      entry.maxScroll = Vector2.new(0, 0)
+    end
+  end
+
+  SpeedHubXGui.Destroying:Connect(stopWindowAnimTracking)
+
+  ScrollTab.ChildAdded:Connect(UpdateSize)
+  ScrollTab.ChildRemoved:Connect(UpdateSize)
+  ScrollTab:GetPropertyChangedSignal("AbsoluteSize"):Connect(RecalcTabHeight)
+  registerScrollFrame(ScrollTab, UpdateSize)
+  initTween.Completed:Connect(function(state)
+    if activeWindowTween == initTween then
+      activeWindowTween = nil
+    end
+    if state == Enum.PlaybackState.Completed then
+      RecalcTabHeight()
+      refreshAllScrollFrames()
+    end
+  end)
+
+  local function closeWindow()
+    if not isWindowOpen and not DropShadowHolder.Visible then return end
+    if isWindowOpen then
+      snapshotAllScrollStates()
+    end
+    isWindowOpen = false
+    isRestoringScroll = true
+    if activeWindowTween then
+      pcall(function()
+        activeWindowTween:Cancel()
+      end)
+      activeWindowTween = nil
+    end
+    local tweenInfo = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In)
+    local closeTween = TweenService:Create(MainScale, tweenInfo, {Scale = 0})
+    activeWindowTween = closeTween
+    startWindowAnimTracking()
+    closeTween:Play()
+    closeTween.Completed:Connect(function(state)
+      if activeWindowTween ~= closeTween then return end
+      activeWindowTween = nil
+      stopWindowAnimTracking()
+      if state ~= Enum.PlaybackState.Completed then return end
+      DropShadowHolder.Visible = false
+      isRestoringScroll = false
+      if not Open_Close.Visible then Open_Close.Visible = true end
+    end)
+  end
+
+  local function openWindow()
+    if isWindowOpen and DropShadowHolder.Visible then return end
+    isWindowOpen = true
+    isRestoringScroll = true
+    if activeWindowTween then
+      pcall(function()
+        activeWindowTween:Cancel()
+      end)
+      activeWindowTween = nil
+    end
+    DropShadowHolder.Visible = true
+    local tweenInfo = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+    local openTween = TweenService:Create(MainScale, tweenInfo, {Scale = 1})
+    activeWindowTween = openTween
+    startWindowAnimTracking()
+    openTween:Play()
+    openTween.Completed:Connect(function(state)
+      if activeWindowTween ~= openTween then return end
+      activeWindowTween = nil
+      stopWindowAnimTracking()
+      if state ~= Enum.PlaybackState.Completed then return end
+      RecalcTabHeight()
+      refreshAllScrollFrames()
+      applyExactScroll()
+      local postConn
+      postConn = RunService.RenderStepped:Connect(function()
+        postConn:Disconnect()
+        if not DropShadowHolder or not DropShadowHolder.Parent then return end
+        if not isWindowOpen or activeWindowTween ~= nil then return end
+        RecalcTabHeight()
+        refreshAllScrollFrames()
+        applyExactScroll()
+        isRestoringScroll = false
+      end)
+    end)
+    if Open_Close.Visible then Open_Close.Visible = false end
+  end
+
+  Min.Activated:Connect(function()
+    CircleClick(Min, Player:GetMouse().X, Player:GetMouse().Y)
+    closeWindow()
+  end)
+
+  Open_Close.Activated:Connect(openWindow)
+
+
+  local ConfirmationOverlay = Custom:Create("Frame", {
+      Name = "ConfirmationOverlay",
+      BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+      BackgroundTransparency = 1,
+      BorderSizePixel = 0,
+      Size = UDim2.new(1, 0, 1, 0),
+      ZIndex = 999,
+      Visible = false
+  }, Main)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 8) }, ConfirmationOverlay)
+  
+  local ConfirmationModal = Custom:Create("Frame", {
+      Name = "ConfirmationModal",
+      BackgroundColor3 = Color3.fromRGB(18, 18, 21),
+      BackgroundTransparency = 0.05,
+      Position = UDim2.new(0.5, 0, 0.5, 0),
+      AnchorPoint = Vector2.new(0.5, 0.5),
+      Size = UDim2.new(0, 0, 0, 0),
+      ZIndex = 1000,
+      ClipsDescendants = true
+  }, ConfirmationOverlay)
+  
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 8) }, ConfirmationModal)
+  Custom:Create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Thickness = 1.2, Transparency = 0.84 }, ConfirmationModal)
+  
+  local WarningIcon = Custom:Create("ImageLabel", {
+      Name = "WarningIcon",
+      BackgroundTransparency = 1,
+      Image = "rbxassetid://10709753149",
+      Size = UDim2.new(0, 32, 0, 32),
+      Position = UDim2.new(0.08, 0, 0.15, 0),
+      ZIndex = 1001,
+      ImageColor3 = Color3.fromRGB(255, 85, 85)
+  }, ConfirmationModal)
+  
+  local ConfirmText = Custom:Create("TextLabel", {
+      Name = "ConfirmText",
+      Font = Enum.Font.GothamSemibold,
+      Text = "Are you sure you want\nto close the UI?",
+      TextColor3 = Color3.fromRGB(240, 240, 240),
+      TextSize = 14,
+      TextXAlignment = Enum.TextXAlignment.Left,
+      BackgroundTransparency = 1,
+      Size = UDim2.new(0.7, 0, 0.6, 0),
+      Position = UDim2.new(0.28, 0, 0, 0),
+      ZIndex = 1001,
+      TextWrapped = true
+  }, ConfirmationModal)
+  
+  local ButtonContainer = Custom:Create("Frame", {
+      Name = "ButtonContainer",
+      BackgroundTransparency = 1,
+      Size = UDim2.new(1, 0, 0.4, 0),
+      Position = UDim2.new(0, 0, 0.6, 0),
+      ZIndex = 1001
+  }, ConfirmationModal)
+  
+  local YesBtn = Custom:Create("TextButton", {
+      Name = "YesBtn",
+      Font = Enum.Font.GothamBold,
+      Text = "Yes",
+      TextColor3 = Color3.fromRGB(255, 255, 255),
+      TextSize = 13,
+      BackgroundColor3 = Color3.fromRGB(28, 28, 32),
+      Size = UDim2.new(0.4, 0, 0.6, 0),
+      Position = UDim2.new(0.06, 0, 0.2, 0),
+      ZIndex = 1002
+  }, ButtonContainer)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, YesBtn)
+  local yesStroke = Custom:Create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Thickness = 1, Transparency = 0.86 }, YesBtn)
+  YesBtn.MouseEnter:Connect(function()
+      TweenService:Create(YesBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(190, 55, 62) }):Play()
+      TweenService:Create(yesStroke, TweenInfo.new(0.14), { Transparency = 0.65 }):Play()
+  end)
+  YesBtn.MouseLeave:Connect(function()
+      TweenService:Create(YesBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(28, 28, 32) }):Play()
+      TweenService:Create(yesStroke, TweenInfo.new(0.14), { Transparency = 0.86 }):Play()
+  end)
+  
+  local NoBtn = Custom:Create("TextButton", {
+      Name = "NoBtn",
+      Font = Enum.Font.GothamBold,
+      Text = "No",
+      TextColor3 = Color3.fromRGB(255, 255, 255),
+      TextSize = 13,
+      BackgroundColor3 = Color3.fromRGB(28, 28, 32),
+      Size = UDim2.new(0.4, 0, 0.6, 0),
+      Position = UDim2.new(0.54, 0, 0.2, 0),
+      ZIndex = 1002
+  }, ButtonContainer)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, NoBtn)
+  local noStroke = Custom:Create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Thickness = 1, Transparency = 0.86 }, NoBtn)
+  NoBtn.MouseEnter:Connect(function()
+      TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(40, 40, 46) }):Play()
+      TweenService:Create(noStroke, TweenInfo.new(0.14), { Transparency = 0.7 }):Play()
+  end)
+  NoBtn.MouseLeave:Connect(function()
+      TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(28, 28, 32) }):Play()
+      TweenService:Create(noStroke, TweenInfo.new(0.14), { Transparency = 0.86 }):Play()
+  end)
+  
+  local promptState = 0
+  
+  local function closeUIAndModal()
+      local tInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+      TweenService:Create(ConfirmationModal, tInfo, {Size = UDim2.new(0, 0, 0, 0)}):Play()
+      local tw = TweenService:Create(ConfirmationOverlay, tInfo, {BackgroundTransparency = 1})
+      tw:Play()
+      tw.Completed:Wait()
+      ConfirmationOverlay.Visible = false
+  end
+
+  Close.Activated:Connect(function()
+		CircleClick(Close, Player:GetMouse().X, Player:GetMouse().Y)
+        ConfirmationOverlay.Visible = true
+        local tInfo = TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        TweenService:Create(ConfirmationOverlay, TweenInfo.new(0.2), {BackgroundTransparency = 0.5}):Play()
+        TweenService:Create(ConfirmationModal, tInfo, {Size = UDim2.new(0, 250, 0, 110)}):Play()
+  end)
+  
+  NoBtn.Activated:Connect(function()
+      CircleClick(NoBtn, Player:GetMouse().X, Player:GetMouse().Y)
+      closeUIAndModal()
+  end)
+  
+  YesBtn.Activated:Connect(function()
+      CircleClick(YesBtn, Player:GetMouse().X, Player:GetMouse().Y)
+      closeUIAndModal()
+      if SpeedHubXGui then SpeedHubXGui:Destroy() end
+      if Open_Close and Open_Close.Parent then Open_Close.Parent:Destroy() end
+      if not Speed_Library.Unloaded then Speed_Library.Unloaded = true end
+  end)
+
+
+  DropShadowHolder.Size = SizeUi
+  MakeDraggable(Top, DropShadowHolder)
+
+
+  -- /// Blur
+
+  local MoreBlur = Custom:Create("Frame", {
+    AnchorPoint = Vector2.new(1, 1),
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BackgroundTransparency = 1,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    ClipsDescendants = true,
+    Position = UDim2.new(1, 8, 1, 8),
+    Size = UDim2.new(1, 154, 1, 54),
+    Visible = false,
+    Name = "MoreBlur",
+    ZIndex = 2
+  }, Layers)
+
+  local DropShadowHolder1 = Custom:Create("Frame", {
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 1, 0),
+    ZIndex = 0,
+    Name = "DropShadowHolder"
+  }, MoreBlur)
+
+  local DropShadow1 = Custom:Create("ImageLabel", {
+    Image = "",
+    ImageColor3 = Color3.fromRGB(0, 0, 0),
+    ImageTransparency = 0.5,
+    ScaleType = Enum.ScaleType.Slice,
+    SliceCenter = Rect.new(49, 49, 450, 450),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Position = UDim2.new(0.5, 0, 0.5, 0),
+    Size = UDim2.new(1, 35, 1, 35),
+    ZIndex = 0,
+    Name = "DropShadow"
+  }, DropShadowHolder1)
+
+  Custom:Create("UICorner", {}, MoreBlur)
+
+  local ConnectButton = Custom:Create("TextButton", {
+		Font = Enum.Font.SourceSans,
+		Text = "",
+		TextColor3 = Color3.fromRGB(255, 255, 255),
+		TextSize = 14,
+		BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+		BackgroundTransparency = 0.999,
+		BorderColor3 = Color3.fromRGB(30, 30, 30),
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 1, 0),
+		Name = "ConnectButton",
+	}, MoreBlur)
+
+  local activeDropdownStroke = nil
+
+  local DropdownSelect = Custom:Create("Frame", {
+    AnchorPoint = Vector2.new(1, 0.5),
+    BackgroundColor3 = Color3.fromRGB(20, 20, 24),
+    BackgroundTransparency = 0,
+    BorderColor3 = Color3.fromRGB(30, 30, 30),
+    BorderSizePixel = 0,
+    LayoutOrder = 1,
+    Position = UDim2.new(1, 172, 0.5, 0),
+    Size = UDim2.new(0, 160, 1, -16),
+    Name = "DropdownSelect",
+    ClipsDescendants = true,
+  }, MoreBlur)
+
+  ConnectButton.Activated:Connect(function()
+    if MoreBlur.Visible then
+      if activeDropdownStroke then
+        TweenService:Create(activeDropdownStroke, TweenInfo.new(0.16), { Transparency = 0.82 }):Play()
+        activeDropdownStroke = nil
+      end
+      local tweenInfo = TweenInfo.new(0.2)
+
+      local _Move = TweenService:Create(DropdownSelect, tweenInfo, {Position = UDim2.new(1, 172, 0.5, 0)})
+
+      _Move:Play()
+
+      task.wait(0.2)
+      MoreBlur.Visible = false
+    end
+  end)
+
+  Custom:Create("UICorner", {
+    CornerRadius = UDim.new(0, 7),
+    Parent = DropdownSelect
+  })
+
+  Custom:Create("UIStroke", {
+    Color = Color3.fromRGB(255, 255, 255),
+    Thickness = 1,
+    Transparency = 0.80,
+    ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+    Parent = DropdownSelect
+  })
+
+  local DropdownSelectReal = Custom:Create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+		BackgroundTransparency = 0.999,
+		BorderColor3 = Color3.fromRGB(30, 30, 30),
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		LayoutOrder = 1,
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(1, -12, 1, -12),
+		Name = "DropdownSelectReal",
+		Parent = DropdownSelect
+	})
+
+  local DropdownFolder = Custom:Create("Folder", {
+		Name = "DropdownFolder",
+		Parent = DropdownSelectReal
+	})
+
+  local DropPageLayout = Custom:Create("UIPageLayout", {
+    EasingDirection = Enum.EasingDirection.InOut,
+    EasingStyle = Enum.EasingStyle.Quad,
+    TweenTime = 0.01,
+    Padding = UDim.new(0, 16),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+    ScrollWheelInputEnabled = false,
+    TouchInputEnabled = false,
+    GamepadInputEnabled = false,
+    Archivable = false,
+    Name = "DropPageLayout",
+    Parent = DropdownFolder
+  })
+
+  -- /// Create Tab
+
+  Tabs = {}
+  function Tabs:CreateTab(Config)
+    local _Name = Config[1] or Config.Name or "" 
+    local Icon = GetIcon(Config[2] or Config.Icon or "")
+    
+    local ScrolLayers = Custom:Create("ScrollingFrame", {
+			ScrollBarImageColor3 = Color3.fromRGB(80, 80, 80),
+			ScrollBarImageTransparency = 1,
+			ScrollBarThickness = 0,
+			Active = true,
+			LayoutOrder = CountTab,
+			BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+			BackgroundTransparency = 0.999,
+			BorderColor3 = Color3.fromRGB(30, 30, 30),
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 1, 0),
+			Name = "ScrolLayers",
+			Parent = LayersFolder
+		})
+
+    Custom:Create("UIListLayout", {
+      Padding = UDim.new(0, 3),
+      SortOrder = Enum.SortOrder.LayoutOrder,
+      Parent = ScrolLayers
+    })
+
+    Custom:Create("UIPadding", {
+      PaddingLeft = UDim.new(0, 1),
+      PaddingRight = UDim.new(0, 1),
+      PaddingTop = UDim.new(0, 1),
+      PaddingBottom = UDim.new(0, 2),
+      Parent = ScrolLayers
+    })
+
+    registerScrollFrame(ScrolLayers)
+
+    local Tab = Custom:Create("Frame", {
+			BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+			BackgroundTransparency = CountTab == 0 and 0.92 or 0.999,
+			BorderColor3 = Color3.fromRGB(30, 30, 30),
+			BorderSizePixel = 0,
+			LayoutOrder = CountTab,
+			Size = UDim2.new(1, 0, 0, TabHeight),
+			Name = "Tab",
+			Parent = ScrollTab
+		})
+
+    Custom:Create("UICorner", {
+      CornerRadius = UDim.new(0, 6),
+      Parent = Tab
+    })
+
+    local TabButton = Custom:Create("TextButton", {
+      Font = Enum.Font.GothamBold,
+      Text = "",
+      TextColor3 = Color3.fromRGB(255, 255, 255),
+      TextSize = 13,
+      TextXAlignment = Enum.TextXAlignment.Left,
+      BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+      BackgroundTransparency = 0.999,
+      BorderColor3 = Color3.fromRGB(30, 30, 30),
+      BorderSizePixel = 0,
+      Size = UDim2.new(1, 0, 1, 0),
+      Name = "TabButton",
+    }, Tab)
+
+    local TabNameLabel = Custom:Create("TextLabel", {
+      Font = Enum.Font.GothamBold,
+      Text = _Name,
+      TextColor3 = CountTab == 0 and Color3.fromRGB(245, 245, 248) or Color3.fromRGB(175, 175, 184),
+      TextSize = 13,
+      TextWrapped = true,
+      TextXAlignment = Enum.TextXAlignment.Left,
+      BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+      BackgroundTransparency = 0.999,
+      BorderColor3 = Color3.fromRGB(30, 30, 30),
+      BorderSizePixel = 0,
+      Size = UDim2.new(1, -34, 1, 0),
+      Position = UDim2.new(0, 30, 0, 0),
+      Name = "TabName",
+    }, Tab)
+
+    local TabIconLabel = Custom:Create("ImageLabel", {
+      Image = Icon,
+      ImageColor3 = CountTab == 0 and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(175, 175, 184),
+      AnchorPoint = Vector2.new(0, 0.5),
+      BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+      BackgroundTransparency = 0.999,
+      BorderColor3 = Color3.fromRGB(30, 30, 30),
+      BorderSizePixel = 0,
+      Position = UDim2.new(0, 9, 0.5, 0),
+      Size = UDim2.new(0, 16, 0, 16),
+      Name = "FeatureImg",
+    }, Tab)
+
+    if CountTab == 0 then
+      LayersPageLayout:JumpToIndex(0)
+      NameTab.Text = _Name
+  
+      local ChooseFrame = Custom:Create("Frame", {
+        BackgroundColor3 = Custom.ColorRGB,
+        BorderColor3 = Color3.fromRGB(30, 30, 30),
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 2, 0, 9),
+        Size = UDim2.new(0, 2, 0, 12),
+        Name = "ChooseFrame",
+      }, Tab)
+  
+      Custom:Create("UIStroke", {
+        Color = Custom.ColorRGB,
+        Thickness = 1.2,
+      }, ChooseFrame)
+  
+      Custom:Create("UICorner", { CornerRadius = UDim.new(1, 0) }, ChooseFrame)
+    end
+
+    TabButton.MouseEnter:Connect(function()
+      if LayersPageLayout.CurrentPage ~= ScrolLayers then
+        TweenService:Create(Tab, TweenInfo.new(0.14), {BackgroundTransparency = 0.96}):Play()
+        TweenService:Create(TabNameLabel, TweenInfo.new(0.14), {TextColor3 = Color3.fromRGB(222, 222, 230)}):Play()
+        TweenService:Create(TabIconLabel, TweenInfo.new(0.14), {ImageColor3 = Color3.fromRGB(222, 222, 230)}):Play()
+      end
+    end)
+
+    TabButton.MouseLeave:Connect(function()
+      if LayersPageLayout.CurrentPage ~= ScrolLayers then
+        TweenService:Create(Tab, TweenInfo.new(0.14), {BackgroundTransparency = 0.999}):Play()
+        TweenService:Create(TabNameLabel, TweenInfo.new(0.14), {TextColor3 = Color3.fromRGB(175, 175, 184)}):Play()
+        TweenService:Create(TabIconLabel, TweenInfo.new(0.14), {ImageColor3 = Color3.fromRGB(175, 175, 184)}):Play()
+      end
+    end)
+
+    TabButton.Activated:Connect(function()
+      CircleClick(TabButton, Player:GetMouse().X, Player:GetMouse().Y)
+      local FrameChoose = nil
+
+      for _, s in pairs(ScrollTab:GetChildren()) do
+        for _, v in pairs(s:GetChildren()) do
+          if v.Name == "ChooseFrame" then
+            FrameChoose = v
+            break
+          end
+        end
+
+        if FrameChoose then break end
+      end
+  
+      if FrameChoose and Tab.LayoutOrder ~= LayersPageLayout.CurrentPage.LayoutOrder then
+        for _, TabFrame in pairs(ScrollTab:GetChildren()) do
+          if TabFrame.Name == "Tab" then
+            TweenService:Create(TabFrame, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.InOut), {BackgroundTransparency = 0.999}):Play()
+            local tName = TabFrame:FindFirstChild("TabName")
+            local tIcon = TabFrame:FindFirstChild("FeatureImg")
+            if tName then
+              TweenService:Create(tName, TweenInfo.new(0.2), {TextColor3 = Color3.fromRGB(175, 175, 184)}):Play()
+            end
+            if tIcon then
+              TweenService:Create(tIcon, TweenInfo.new(0.2), {ImageColor3 = Color3.fromRGB(175, 175, 184)}):Play()
+            end
+          end
+        end
+  
+        local _TabT = TweenService:Create(Tab, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = 0.92})
+        TweenService:Create(TabNameLabel, TweenInfo.new(0.22), {TextColor3 = Color3.fromRGB(245, 245, 248)}):Play()
+        TweenService:Create(TabIconLabel, TweenInfo.new(0.22), {ImageColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+        local _FTween = TweenService:Create(FrameChoose, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), { Position = UDim2.new(0, 2, 0, math.floor(TabHeight * 0.3) + (TabHeight + 3) * Tab.LayoutOrder) })
+
+        _TabT:Play()
+        _FTween:Play()
+  
+        LayersPageLayout:JumpToIndex(Tab.LayoutOrder)
+  
+        task.wait(0.05)
+        NameTab.Text = _Name
+  
+        TweenService:Create(FrameChoose, TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {Size = UDim2.new(0, 2, 0, 20)}):Play()
+  
+        task.wait(0.2)
+        TweenService:Create(FrameChoose, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {Size = UDim2.new(0, 2, 0, 12)}):Play()
+      end
+    end)
+
+    --- /// Section
+   
+    local Sections, CountSection = {}, 0
+
+    function Sections:AddSection(Title, OpenSection)
+      Title = Title or ""
+      OpenSection = OpenSection or false
+  
+      local Section = Custom:Create("Frame", {
+        BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+        BackgroundTransparency = 0.999,
+        BorderColor3 = Color3.fromRGB(30, 30, 30),
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        LayoutOrder = CountSection,
+        Size = UDim2.new(1, 0, 0, 30),
+        Name = "Section"
+      }, ScrolLayers)
+  
+      local SectionReal = Custom:Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0),
+        LayoutOrder = 1,
+        Position = UDim2.new(0.5, 0, 0, 0),
+        Size = UDim2.new(1, 0, 0, 30),
+        Name = "SectionReal"
+      }, Section)
+  
+      local sectionStroke = Custom:ApplyCardStyle(SectionReal, 6)
+  
+      local SectionButton = Custom:Create("TextButton", {
+        Font = Enum.Font.SourceSans,
+        Text = "",
+        TextColor3 = Color3.fromRGB(255, 255, 255),
+        TextSize = 14,
+        BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+        BackgroundTransparency = 0.9990000128746033,
+        BorderColor3 = Color3.fromRGB(30, 30, 30),
+        BorderSizePixel = 0,
+        Size = UDim2.new(1, 0, 1, 0),
+        Name = "SectionButton"
+      }, SectionReal)
+      Custom:BindHoverHighlight(SectionButton, SectionReal, sectionStroke, 0.14, 0.08, 0.92, 0.84)
+  
+      local FeatureFrame = Custom:Create("Frame", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+        BackgroundTransparency = 0.9990000128746033,
+        BorderColor3 = Color3.fromRGB(30, 30, 30),
+        BorderSizePixel = 0,
+        Position = UDim2.new(1, -5, 0.5, 0),
+        Size = UDim2.new(0, 20, 0, 20),
+        Name = "FeatureFrame"
+      }, SectionReal)
+  
+      local FeatureImg = Custom:Create("ImageLabel", {
+        Image = "rbxassetid://125609963478878",
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+        BackgroundTransparency = 0.9990000128746033,
+        BorderColor3 = Color3.fromRGB(30, 30, 30),
+        BorderSizePixel = 0,
+        Position = UDim2.new(0.5, 0, 0.5, 0),
+        Rotation = -90,
+        Size = UDim2.new(1, 6, 1, 6),
+        Name = "FeatureImg"
+      }, FeatureFrame)
+  
+      local SectionTitle = Custom:Create("TextLabel", {
+        Font = Enum.Font.GothamBold,
+        Text = Title,
+        TextColor3 = Color3.fromRGB(230, 230, 230),
+        TextSize = 13,
+        TextWrapped = true,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        AnchorPoint = Vector2.new(0, 0.5),
+        BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+        BackgroundTransparency = 0.9990000128746033,
+        BorderColor3 = Color3.fromRGB(30, 30, 30),
+        BorderSizePixel = 0,
+        Position = UDim2.new(0, 10, 0.5, 0),
+        Size = UDim2.new(1, -38, 1, -4),
+        Name = "SectionTitle"
+      }, SectionReal)
+  
+      local SectionDecideFrame = Custom:Create("Frame", {
+        BackgroundColor3 = Color3.fromRGB(60, 60, 60),
+        BorderColor3 = Color3.fromRGB(30, 30, 30),
+        BorderSizePixel = 0,
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, 33),
+        Size = UDim2.new(0, 0, 0, 2),
+        Name = "SectionDecideFrame"
+      }, Section)
+      Custom:Create("UICorner", { CornerRadius = UDim.new(1, 0) }, SectionDecideFrame)
+      Custom:Create("UIGradient", {
+        Color = ColorSequence.new{
+          ColorSequenceKeypoint.new(0, Color3.fromRGB(38, 38, 44)),
+          ColorSequenceKeypoint.new(0.5, Custom.ColorRGB),
+          ColorSequenceKeypoint.new(1, Color3.fromRGB(38, 38, 44))
+        }
+      }, SectionDecideFrame)
+  
+      local SectionAdd = Custom:Create("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0),
+        BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+        BackgroundTransparency = 0.9990000128746033,
+        BorderColor3 = Color3.fromRGB(30, 30, 30),
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        LayoutOrder = 1,
+        Position = UDim2.new(0.5, 0, 0, 38),
+        Size = UDim2.new(1, 0, 0, 100),
+        Name = "SectionAdd"
+      }, Section)
+  
+      Custom:Create("UICorner", {
+        CornerRadius = UDim.new(0, 2)
+      }, SectionAdd)
+    
+      Custom:Create("UIListLayout", {
+        Padding = UDim.new(0, 3),
+        SortOrder = Enum.SortOrder.LayoutOrder
+      }, SectionAdd)
+
+      Custom:Create("UIPadding", {
+        PaddingLeft = UDim.new(0, 1),
+        PaddingRight = UDim.new(0, 1),
+        PaddingTop = UDim.new(0, 1),
+        PaddingBottom = UDim.new(0, 1),
+      }, SectionAdd)
+  
+      local function UpdateSizeScroll()
+        local OffsetY = 0
+  
+        for _, child in pairs(ScrolLayers:GetChildren()) do
+          if child:IsA("GuiObject") then
+            OffsetY = OffsetY + 3 + child.Size.Y.Offset
+          end
+        end
+        
+        ScrolLayers.CanvasSize = UDim2.new(0, 0, 0, OffsetY)
+      end
+    
+      local function UpdateSizeSection()
+        if OpenSection then
+          local SectionSizeYWitdh = 38
+
+          for _, v in pairs(SectionAdd:GetChildren()) do
+            if v:IsA("GuiObject") then
+              SectionSizeYWitdh = SectionSizeYWitdh + v.Size.Y.Offset + 3
+            end
+          end
+
+          TweenService:Create(FeatureFrame, TweenInfo.new(0.1), {Rotation = 90}):Play()
+          TweenService:Create(Section, TweenInfo.new(0.1), {Size = UDim2.new(1, 0, 0, SectionSizeYWitdh)}):Play()
+          TweenService:Create(SectionAdd, TweenInfo.new(0.1), {Size = UDim2.new(1, 0, 0, SectionSizeYWitdh - 38)}):Play()
+          TweenService:Create(SectionDecideFrame, TweenInfo.new(0.1), {Size = UDim2.new(1, 0, 0, 2)}):Play()
+
+          UpdateSizeScroll()
+          task.delay(0.12, UpdateSizeScroll)
+        end
+      end
+
+      local function ToggleSection()
+        CircleClick(SectionButton, Player:GetMouse().X, Player:GetMouse().Y)
+
+        if OpenSection then
+          TweenService:Create(FeatureFrame, TweenInfo.new(0.1), {Rotation = 0}):Play()
+          TweenService:Create(Section, TweenInfo.new(0.1), {Size = UDim2.new(1, 0, 0, 30)}):Play()
+          TweenService:Create(SectionDecideFrame, TweenInfo.new(0.1), {Size = UDim2.new(0, 0, 0, 2)}):Play()
+
+          OpenSection = false
+          UpdateSizeScroll()
+          task.delay(0.12, UpdateSizeScroll)
+        else
+          OpenSection = true
+          UpdateSizeSection()
+        end
+      end
+
+      SectionButton.Activated:Connect(ToggleSection)
+      SectionAdd.ChildAdded:Connect(UpdateSizeSection)
+      SectionAdd.ChildRemoved:Connect(UpdateSizeSection)
+
+      if OpenSection then
+        UpdateSizeSection()
+      else
+        UpdateSizeScroll()
+      end
+
+      local Item, ItemCount = {}, 0
+      function Item:AddParagraph(Config)
+        local Title = Config[1] or Config.Title or ""
+        local Content = Config[2] or Config.Content or ""
+        local SettingFuncs = {}
+
+        local Paragraph = Custom:Create("Frame", {
+          LayoutOrder = ItemCount,
+          Size = UDim2.new(1, 0, 0, 50),
+          Name = "Paragraph",
+        }, SectionAdd)
+      
+        Custom:ApplyCardStyle(Paragraph, 6)
+
+        local ParagraphTitle = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamBold,
+          Text = Title,
+          TextColor3 = Color3.fromRGB(231, 231, 231),
+          TextSize = 13,
+          TextWrapped = true,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Top,
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 10, 0, 10),
+          Size = UDim2.new(1, -20, 0, 13),
+          Name = "ParagraphTitle",
+        }, Paragraph)
+      
+        local ParagraphContent = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamSemibold,
+          Text = Content,
+          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextSize = 12,
+          TextTransparency = 0.45,
+          TextWrapped = true,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Top,
+          BackgroundTransparency = 0.999,
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 10, 0, 26),
+          Size = UDim2.new(1, -20, 0, 14),
+          Name = "ParagraphContent",
+        }, Paragraph)
+
+        local refreshParagraph = bindItemResize(Paragraph, ParagraphTitle, ParagraphContent, {
+          widthOffset = -20,
+          minContentHeight = 14,
+          contentGap = 3,
+          hideWhenEmpty = true,
+          emptyFrameHeight = 32,
+          onResized = UpdateSizeSection
+        })
+
+        function SettingFuncs:Set(NewConfig)
+          local NewTitle = NewConfig[1] or NewConfig.Title
+          local NewContent = NewConfig[2] or NewConfig.Content
+
+          if NewTitle ~= nil then
+            ParagraphTitle.Text = NewTitle
+          end
+          if NewContent ~= nil then
+            ParagraphContent.Text = NewContent
+          end
+
+          refreshParagraph()
+        end
+
+        ItemCount += 1
+        return SettingFuncs
+      end
+
+      function Item:AddSeperator(Config)
+        local Title = Config[1] or Config.Title or ""
+        local Sep_Funcs = {}
+
+        local Seperator = Custom:Create("Frame", {
+          BackgroundColor3 = Color3.fromRGB(34, 34, 40),
+          BackgroundTransparency = 0.12,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          LayoutOrder = ItemCount,
+          Size = UDim2.new(1, 0, 0, 30),
+          Name = "Seperator",
+        }, SectionAdd)
+      
+        local SeperatorTitle = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamBold,
+          Text = Title,
+          TextColor3 = Color3.fromRGB(235, 235, 240),
+          TextStrokeColor3 = Color3.fromRGB(0, 0, 0),
+          TextStrokeTransparency = 0.85,
+          TextSize = 13,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Center,
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 1,
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 12, 0, 0),
+          Size = UDim2.new(1, -16, 1, 0),
+          Name = "SeperatorTitle",
+        }, Seperator)
+        
+        Custom:Create("UICorner", {
+          CornerRadius = UDim.new(0, 6),
+        }, Seperator)
+
+        Custom:Create("UIStroke", {
+          Color = Color3.fromRGB(255, 255, 255),
+          Thickness = 1,
+          Transparency = 0.88,
+          ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        }, Seperator)
+        
+        local Gradient = Custom:Create("UIGradient", {
+          Color = ColorSequence.new{
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(210, 210, 220))
+          },
+          Rotation = 90,
+        }, Seperator)
+  
+        function Sep_Funcs:Set(Config)
+          local Title = Config[1] or Config.Title or ""
+
+          SeperatorTitle.Text = Title
+        end
+
+        ItemCount += 1
+        return Sep_Funcs
+      end
+
+      function Item:AddLine()
+        local LineFuncs = {}
+    
+        local Line = Custom:Create("Frame", {
+          BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+          BackgroundTransparency = 0.90,
+          BorderSizePixel = 0,
+          LayoutOrder = ItemCount,
+          Size = UDim2.new(1, 0, 0, 2),
+          Name = "Line",
+        }, SectionAdd)
+    
+        Custom:Create("UICorner", {CornerRadius = UDim.new(1, 0)}, Line)
+    
+        Custom:Create("UIGradient", {
+          Color = ColorSequence.new{
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(80, 80, 80)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(80, 80, 80))
+          },
+          Rotation = 0,
+        }, Line)
+    
+        ItemCount += 1
+        return LineFuncs
+     end
+
+      function Item:AddButton(Config)
+        local Title = Config[1] or Config.Title or ""
+        local Content = Config[2] or Config.Content or ""
+        local Icon = Config[3] or Config.Icon or "rbxassetid://7734010488"
+        local Callback = Config[4] or Config.Callback or function() end
+        local Funcs_Button = {}
+
+        local Button = Custom:Create("Frame", {
+					Name = "Button",
+					LayoutOrder = ItemCount,
+					Size = UDim2.new(1, 0, 0, 35)
+				}, SectionAdd)
+
+        local buttonStroke = Custom:ApplyCardStyle(Button, 6)
+
+        local ButtonTitle = Custom:Create("TextLabel", {
+					Name = "ButtonTitle",
+					Font = Enum.Font.GothamBold,
+					Text = Title,
+					TextColor3 = Color3.fromRGB(231, 231, 231),
+					TextSize = 13,
+					TextWrapped = true,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextYAlignment = Enum.TextYAlignment.Top,
+					BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+					BackgroundTransparency = 0.999,
+					BorderSizePixel = 0,
+					Position = UDim2.new(0, 10, 0, 10),
+					Size = UDim2.new(1, -100, 0, 13)
+				}, Button)
+
+        local ButtonContent = Custom:Create("TextLabel", {
+					Name = "ButtonContent",
+					Font = Enum.Font.GothamSemibold,
+					Text = Content,
+					TextColor3 = Color3.fromRGB(255, 255, 255),
+					TextSize = 12,
+					TextTransparency = 0.6,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextYAlignment = Enum.TextYAlignment.Bottom,
+					BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+					BackgroundTransparency = 0.999,
+					BorderSizePixel = 0,
+					Position = UDim2.new(0, 10, 0, 23),
+					Size = UDim2.new(1, -100, 0, 12)
+				}, Button)
+
+        ButtonContent.TextWrapped = true
+        bindItemResize(Button, ButtonTitle, ButtonContent, {
+          widthOffset = -100,
+          minContentHeight = 12,
+          contentGap = 0,
+          onResized = UpdateSizeSection
+        })
+
+        local ButtonButton = Custom:Create("TextButton", {
+					Name = "ButtonButton",
+					Font = Enum.Font.SourceSans,
+					Text = "",
+					TextColor3 = Color3.fromRGB(255, 255, 255),
+					TextSize = 14,
+					BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+					BackgroundTransparency = 0.999,
+					BorderSizePixel = 0,
+					Size = UDim2.new(1, 0, 1, 0)
+				}, Button)
+
+        local FeatureFrame1 = Custom:Create("Frame", {
+					Name = "FeatureFrame",
+					AnchorPoint = Vector2.new(1, 0.5),
+					BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+					BackgroundTransparency = 0.999,
+					BorderSizePixel = 0,
+					Position = UDim2.new(1, -12, 0.5, 0),
+					Size = UDim2.new(0, 22, 0, 22)
+				}, Button)
+
+        Custom:Create("ImageLabel", {
+          Name = "FeatureImg",
+          Image = Icon,
+          AnchorPoint = Vector2.new(0.5, 0.5),
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderSizePixel = 0,
+          Position = UDim2.new(0.5, 0, 0.5, 0),
+          Size = UDim2.new(1, 0, 1, 0)
+        }, FeatureFrame1)
+
+        Custom:BindHoverHighlight(ButtonButton, Button, buttonStroke, 0.14, 0.08, 0.92, 0.82)
+
+        ButtonButton.Activated:Connect(function()
+					CircleClick(ButtonButton, Player:GetMouse().X, Player:GetMouse().Y)
+
+					Callback()
+				end)
+
+        ItemCount += 1
+				return Funcs_Button
+      end
+
+      function Item:AddToggle(Config)
+        local Title = Config[1] or Config.Title or ""
+        local Content = Config[2] or Config.Content or ""
+        local Default = Config[3] or Config.Default or false
+        local Callback = Config[4] or Config.Callback or function() end
+
+				local Funcs_Toggle = {Value = Default}
+
+        local Toggle = Custom:Create("Frame", {
+					Name = "Toggle",
+					LayoutOrder = ItemCount,
+					Size = UDim2.new(1, 0, 0, 35)
+				}, SectionAdd)
+
+        local toggleStroke = Custom:ApplyCardStyle(Toggle, 6)
+
+        local ToggleTitle = Custom:Create("TextLabel", {
+					Name = "ToggleTitle",
+					Font = Enum.Font.GothamBold,
+					Text = Title,
+					TextSize = 13,
+					TextWrapped = true,
+					TextColor3 = Color3.fromRGB(231, 231, 231),
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextYAlignment = Enum.TextYAlignment.Top,
+					BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+					BackgroundTransparency = 0.999,
+					BorderSizePixel = 0,
+					Position = UDim2.new(0, 10, 0, 10),
+					Size = UDim2.new(1, -100, 0, 13)
+				}, Toggle)
+
+        local ToggleContent = Custom:Create("TextLabel", {
+					Name = "ToggleContent",
+					Font = Enum.Font.GothamSemibold,
+					Text = Content,
+					TextSize = 12,
+					TextColor3 = Color3.fromRGB(255, 255, 255),
+					TextTransparency = 0.6,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					TextYAlignment = Enum.TextYAlignment.Bottom,
+					BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+					BackgroundTransparency = 0.999,
+					BorderSizePixel = 0,
+					Position = UDim2.new(0, 10, 0, 23),
+					Size = UDim2.new(1, -100, 0, 12)
+				}, Toggle)
+				
+        ToggleContent.TextWrapped = true
+        bindItemResize(Toggle, ToggleTitle, ToggleContent, {
+          widthOffset = -100,
+          minContentHeight = 12,
+          contentGap = 0,
+          onResized = UpdateSizeSection
+        })
+
+        local ToggleButton = Custom:Create("TextButton", {
+          Name = "ToggleButton",
+          Font = Enum.Font.SourceSans,
+          Text = "",
+          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextSize = 14,
+          BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+          BackgroundTransparency = 0.999,
+          BorderSizePixel = 0,
+          Size = UDim2.new(1, 0, 1, 0)
+        }, Toggle)
+
+        
+				local FeatureFrame2 = Custom:Create("Frame", {
+					Name = "FeatureFrame2",
+					AnchorPoint = Vector2.new(1, 0.5),
+					BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+					BackgroundTransparency = 0.92,
+					BorderSizePixel = 0,
+					Position = UDim2.new(1, -12, 0.5, 0),
+					Size = UDim2.new(0, 32, 0, 16)
+				}, Toggle)
+
+        Custom:Create("UICorner", {
+          CornerRadius = UDim.new(1, 0)
+        }, FeatureFrame2)
+      
+        local UIStroke8 = Custom:Create("UIStroke", {
+          Color = Color3.fromRGB(255, 255, 255),
+          Thickness = 1.2,
+          Transparency = 0.85
+        }, FeatureFrame2)
+
+        local ToggleCircle = Custom:Create("Frame", {
+					Name = "ToggleCircle",
+					AnchorPoint = Vector2.new(0, 0.5),
+					BackgroundColor3 = Color3.fromRGB(230, 230, 230),
+					BorderSizePixel = 0,
+					Size = UDim2.new(0, 12, 0, 12),
+					Position = UDim2.new(0, 2, 0.5, 0)
+				}, FeatureFrame2)
+
+        Custom:Create("UICorner", {
+          CornerRadius = UDim.new(1, 0)
+        }, ToggleCircle)
+
+        Custom:BindHoverHighlight(ToggleButton, Toggle, toggleStroke, 0.14, 0.08, 0.92, 0.82)
+
+        local function ToggleAnimation(isOn)          
+          local TitleColor = isOn and Custom.ColorRGB or Color3.fromRGB(230, 230, 230)
+          local CirclePosition = isOn and UDim2.new(0, 18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
+          local StrokeColor = isOn and Custom.ColorRGB or Color3.fromRGB(255, 255, 255)
+          local StrokeTransparency = isOn and 0 or 0.85
+          local FrameColor = isOn and Custom.ColorRGB or Color3.fromRGB(255, 255, 255)
+          local FrameTransparency = isOn and 0 or 0.92
+          local CircleColor = isOn and Color3.fromRGB(18, 18, 18) or Color3.fromRGB(230, 230, 230)
+
+          local tweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+      
+          TweenService:Create(ToggleTitle, tweenInfo, {TextColor3 = TitleColor}):Play()
+          TweenService:Create(ToggleCircle, tweenInfo, {Position = CirclePosition, BackgroundColor3 = CircleColor}):Play()
+          TweenService:Create(UIStroke8, tweenInfo, {Color = StrokeColor, Transparency = StrokeTransparency}):Play()
+          TweenService:Create(FeatureFrame2, tweenInfo, {BackgroundColor3 = FrameColor, BackgroundTransparency = FrameTransparency}):Play()
+        end
+      
+        ToggleButton.Activated:Connect(function()
+          CircleClick(ToggleButton, Player:GetMouse().X, Player:GetMouse().Y)
+          Funcs_Toggle.Value = not Funcs_Toggle.Value
+          Funcs_Toggle:Set(Funcs_Toggle.Value)
+        end)
+      
+        function Funcs_Toggle:Set(Value)
+          Callback(Value)
+          ToggleAnimation(Value)
+        end
+        Funcs_Toggle:Set(Funcs_Toggle.Value)
+
+        ItemCount += 1
+				return Funcs_Toggle
+      end
+
+      function Item:AddSlider(Config)
+        local Title = Config[1] or Config.Title or ""
+        local Content = Config[2] or Config.Content or ""
+        local Increment = Config[3] or Config.Increment or 1
+        local Min = Config[4] or Config.Min or 0
+        local Max = Config[5] or Config.Max or 100
+        local Default = Config[6] or Config.Default or 50
+        local Callback = Config[7] or Config.Callback or function() end
+
+        if not Increment or Increment <= 0 then
+          Increment = 1
+        end
+
+        local Funcs_Slider = { Value = Default }
+
+        local Slider = Custom:Create("Frame", {
+          LayoutOrder = ItemCount,
+          Size = UDim2.new(1, 0, 0, 48),
+          Name = "Slider",
+        }, SectionAdd)
+
+        Custom:ApplyCardStyle(Slider, 6)
+
+        local SliderTitle = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamBold,
+          Text = Title,
+          TextColor3 = Color3.fromRGB(231, 231, 231),
+          TextSize = 13,
+          TextWrapped = true,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Top,
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 10, 0, 10),
+          Size = UDim2.new(1, -214, 0, 13),
+          Name = "SliderTitle",
+        }, Slider)
+
+        local SliderContent = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamSemibold,
+          Text = Content,
+          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextSize = 12,
+          TextTransparency = 0.6,
+          TextWrapped = true,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Top,
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 10, 0, 26),
+          Size = UDim2.new(1, -214, 0, 14),
+          Name = "SliderContent",
+        }, Slider)
+
+        SliderContent.Visible = (Content ~= "")
+        bindItemResize(Slider, SliderTitle, SliderContent, {
+          widthOffset = -214,
+          minContentHeight = 14,
+          contentGap = 3,
+          hideWhenEmpty = true,
+          emptyFrameHeight = 42,
+          minFrameHeight = 48,
+          centerTitleWhenEmpty = true,
+          onResized = UpdateSizeSection
+        })
+
+        local SliderInput = Custom:Create("Frame", {
+          AnchorPoint = Vector2.new(1, 0.5),
+          BackgroundColor3 = Color3.fromRGB(16, 16, 18),
+          BackgroundTransparency = 0.1,
+          BorderSizePixel = 0,
+          Position = UDim2.new(1, -10, 0.5, 0),
+          Size = UDim2.new(0, 48, 0, 22),
+          Name = "SliderInput",
+        }, Slider)
+
+        Custom:Create("UICorner", {
+          CornerRadius = UDim.new(0, 6),
+        }, SliderInput)
+
+        local InputStroke = Custom:Create("UIStroke", {
+          Color = Color3.fromRGB(255, 255, 255),
+          Thickness = 1,
+          Transparency = 0.82,
+        }, SliderInput)
+
+        local TextBox = Custom:Create("TextBox", {
+          Font = Enum.Font.GothamBold,
+          Text = tostring(Default),
+          TextColor3 = Color3.fromRGB(242, 242, 246),
+          TextSize = 13,
+          TextXAlignment = Enum.TextXAlignment.Center,
+          ClearTextOnFocus = false,
+          BackgroundTransparency = 1,
+          BorderSizePixel = 0,
+          AnchorPoint = Vector2.new(0.5, 0.5),
+          Position = UDim2.new(0.5, 0, 0.5, 0),
+          Size = UDim2.new(1, -6, 1, 0),
+        }, SliderInput)
+
+        local SliderHit = Custom:Create("Frame", {
+          AnchorPoint = Vector2.new(1, 0.5),
+          BackgroundTransparency = 1,
+          BorderSizePixel = 0,
+          Position = UDim2.new(1, -68, 0.5, 0),
+          Size = UDim2.new(0, 124, 0, 24),
+          Name = "SliderHit",
+        }, Slider)
+
+        local SliderFrame = Custom:Create("Frame", {
+          AnchorPoint = Vector2.new(0.5, 0.5),
+          BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+          BackgroundTransparency = 0.84,
+          BorderSizePixel = 0,
+          Position = UDim2.new(0.5, 0, 0.5, 0),
+          Size = UDim2.new(1, -16, 0, 5),
+          Name = "SliderFrame",
+        }, SliderHit)
+
+        Custom:Create("UICorner", {
+          CornerRadius = UDim.new(1, 0),
+        }, SliderFrame)
+
+        local TrackStroke = Custom:Create("UIStroke", {
+          Color = Color3.fromRGB(255, 255, 255),
+          Thickness = 1,
+          Transparency = 0.9,
+        }, SliderFrame)
+
+        local SliderDraggable = Custom:Create("Frame", {
+          AnchorPoint = Vector2.new(0, 0.5),
+          BackgroundColor3 = Custom.ColorRGB,
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 0, 0.5, 0),
+          Size = UDim2.new(0, 0, 1, 0),
+          Name = "SliderDraggable",
+        }, SliderFrame)
+
+        Custom:Create("UICorner", {
+          CornerRadius = UDim.new(1, 0),
+        }, SliderDraggable)
+
+        local SliderCircle = Custom:Create("Frame", {
+          AnchorPoint = Vector2.new(0.5, 0.5),
+          BackgroundColor3 = Custom.ColorRGB,
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 0, 0.5, 0),
+          Size = UDim2.new(0, 12, 0, 12),
+          ZIndex = 3,
+          Name = "SliderCircle",
+        }, SliderFrame)
+
+        Custom:Create("UICorner", {
+          CornerRadius = UDim.new(1, 0),
+        }, SliderCircle)
+
+        Custom:Create("UIStroke", {
+          Color = Color3.fromRGB(24, 24, 28),
+          Thickness = 2,
+          Transparency = 0.1,
+        }, SliderCircle)
+
+        local Dragging = false
+        local IsUpdatingText = false
+
+        local function Round(Number, Factor)
+          local Inv = 1 / Factor
+          local Rounded = math.floor(Number * Inv + 0.5) / Inv
+          local Decimals = 0
+          local DotPos = string.find(tostring(Factor), "%.")
+          if DotPos then
+            Decimals = #tostring(Factor) - DotPos
+          end
+          return tonumber(string.format("%." .. Decimals .. "f", Rounded)) or Rounded
+        end
+
+        function Funcs_Slider:Set(Value, Silent)
+          local Numeric = tonumber(Value)
+          if not Numeric then
+            Numeric = Min
+          end
+          Numeric = math.clamp(Round(Numeric, Increment), Min, Max)
+          Funcs_Slider.Value = Numeric
+
+          IsUpdatingText = true
+          TextBox.Text = tostring(Numeric)
+          IsUpdatingText = false
+
+          local Range = Max - Min
+          local Scale = (Range ~= 0) and math.clamp((Numeric - Min) / Range, 0, 1) or 0
+          local AnimInfo = TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+          TweenService:Create(SliderDraggable, AnimInfo, { Size = UDim2.fromScale(Scale, 1) }):Play()
+          TweenService:Create(SliderCircle, AnimInfo, { Position = UDim2.new(Scale, 0, 0.5, 0) }):Play()
+
+          if not Silent then
+            Callback(Funcs_Slider.Value)
+          end
+        end
+
+        local function UpdateFromInputX(InputPosX)
+          local AbsSizeX = math.max(1, SliderFrame.AbsoluteSize.X)
+          local SizeScale = math.clamp((InputPosX - SliderFrame.AbsolutePosition.X) / AbsSizeX, 0, 1)
+          Funcs_Slider:Set(Min + ((Max - Min) * SizeScale), true)
+        end
+
+        local HoverInfo = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        SliderHit.MouseEnter:Connect(function()
+          TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 14, 0, 14) }):Play()
+          TweenService:Create(SliderFrame, HoverInfo, { BackgroundTransparency = 0.74 }):Play()
+          TweenService:Create(TrackStroke, HoverInfo, { Transparency = 0.8 }):Play()
+        end)
+
+        SliderHit.MouseLeave:Connect(function()
+          if not Dragging then
+            TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 12, 0, 12) }):Play()
+            TweenService:Create(SliderFrame, HoverInfo, { BackgroundTransparency = 0.84 }):Play()
+            TweenService:Create(TrackStroke, HoverInfo, { Transparency = 0.9 }):Play()
+          end
+        end)
+
+        SliderHit.InputBegan:Connect(function(Input)
+          if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
+            Dragging = true
+            UpdateFromInputX(Input.Position.X)
+            TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 14, 0, 14) }):Play()
+            TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.35 }):Play()
+          end
+        end)
+
+        UserInputService.InputEnded:Connect(function(Input)
+          if Dragging and (Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch) then
+            Dragging = false
+            TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 12, 0, 12) }):Play()
+            TweenService:Create(SliderFrame, HoverInfo, { BackgroundTransparency = 0.84 }):Play()
+            TweenService:Create(TrackStroke, HoverInfo, { Transparency = 0.9 }):Play()
+            TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.82 }):Play()
+            Callback(Funcs_Slider.Value)
+          end
+        end)
+
+        local _LastX = nil
+        UserInputService.InputChanged:Connect(function(Input)
+          if Dragging and (Input.UserInputType == Enum.UserInputType.MouseMovement or Input.UserInputType == Enum.UserInputType.Touch) then
+            local CurrPosX = Input.Position.X
+            if CurrPosX ~= _LastX then
+              _LastX = CurrPosX
+              UpdateFromInputX(CurrPosX)
+            end
+          end
+        end)
+
+        TextBox:GetPropertyChangedSignal("Text"):Connect(function()
+          if IsUpdatingText then
+            return
+          end
+          local Raw = TextBox.Text
+          local Pattern = (Increment < 1 or Min < 0) and "[^%d%.%-]" or "[^%d]"
+          local Filtered = Raw:gsub(Pattern, "")
+          if Filtered ~= Raw then
+            IsUpdatingText = true
+            TextBox.Text = Filtered
+            IsUpdatingText = false
+          end
+        end)
+
+        TextBox.Focused:Connect(function()
+          TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.35 }):Play()
+        end)
+
+        TextBox.FocusLost:Connect(function()
+          TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.82 }):Play()
+          local Parsed = tonumber(TextBox.Text)
+          if Parsed then
+            Funcs_Slider:Set(Parsed)
+          else
+            Funcs_Slider:Set(Funcs_Slider.Value, true)
+          end
+        end)
+
+        Funcs_Slider:Set(tonumber(Default))
+
+        ItemCount += 1
+        return Funcs_Slider
+      end
+
+      function Item:AddInput(Config)
+        local Title = Config[1] or Config.Title or ""
+        local Content = Config[2] or Config.Content or ""
+        local Default = Config[3] or Config.Default or ""
+        local Callback = Config[4] or Config.Callback or function() end
+				local Funcs_Input = {Value = Default}
+
+        local Input = Custom:Create("Frame", {
+          LayoutOrder = ItemCount,
+          Size = UDim2.new(1, 0, 0, 35),
+          Name = "Input",
+        }, SectionAdd)
+
+        Custom:ApplyCardStyle(Input, 6)
+
+        local InputTitle = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamBold,
+          Text = Title,
+          TextColor3 = Color3.fromRGB(230, 230, 230),
+          TextSize = 13,
+          TextWrapped = true,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Top,
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 10, 0, 10),
+          Size = UDim2.new(1, -180, 0, 13),
+          Name = "InputTitle",
+        }, Input)
+
+        local InputContent = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamSemibold,
+          Text = Content,
+          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextSize = 12,
+          TextTransparency = 0.6,
+          TextWrapped = true,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Bottom,
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 10, 0, 23),
+          Size = UDim2.new(1, -180, 0, 12),
+          Name = "InputContent",
+          Parent = Input
+        })
+
+        bindItemResize(Input, InputTitle, InputContent, {
+          widthOffset = -180,
+          minContentHeight = 12,
+          contentGap = 0,
+          onResized = UpdateSizeSection
+        })
+
+        local InputFrame = Custom:Create("Frame", {
+          AnchorPoint = Vector2.new(1, 0.5),
+          ClipsDescendants = true,
+          Position = UDim2.new(1, -10, 0.5, 0),
+          Size = UDim2.new(0, 148, 0, 30),
+          Name = "InputFrame"
+        }, Input)
+    
+        local inputPillStroke = Custom:ApplyPillStyle(InputFrame, 6)
+
+        local InputTextBox = Custom:Create("TextBox", {
+          CursorPosition = -1,
+          Font = Enum.Font.GothamSemibold,
+          PlaceholderColor3 = Color3.fromRGB(130, 130, 140),
+          PlaceholderText = "Write your input there",
+          Text = "",
+          TextColor3 = Color3.fromRGB(242, 242, 246),
+          TextSize = 12,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          AnchorPoint = Vector2.new(0, 0.5),
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 8, 0.5, 0),
+          Size = UDim2.new(1, -16, 1, -8),
+          Name = "InputTextBox"
+        }, InputFrame)
+
+        InputTextBox.Focused:Connect(function()
+          TweenService:Create(inputPillStroke, TweenInfo.new(0.14), { Transparency = 0.45 }):Play()
+        end)
+
+        function Funcs_Input:Set(Value)
+					InputTextBox.Text = Value
+					Funcs_Input.Value = Value
+					Callback(Value)
+				end
+
+				InputTextBox.FocusLost:Connect(function()
+					TweenService:Create(inputPillStroke, TweenInfo.new(0.14), { Transparency = 0.82 }):Play()
+					Funcs_Input:Set(InputTextBox.Text)
+				end)
+
+				Funcs_Input:Set(Default)
+
+        ItemCount += 1
+				return Funcs_Input
+      end
+
+      function Item:AddDropdown(Config)
+        local Title = Config[1] or Config.Title or ""
+        local Content = Config[2] or Config.Content or ""
+        local Multi = Config[3] or Config.Multi or false
+        local Options = Config[4] or Config.Options or {}
+        local Default = Config[5] or Config.Default or {}
+        local Callback = Config[6] or Config.Callback or function() end
+
+        local Funcs_Dropdown = {Value = Default, Options = Options}
+
+        local Dropdown = Custom:Create("Frame", {
+          LayoutOrder = ItemCount,
+          Size = UDim2.new(1, 0, 0, 35),
+          Name = "Dropdown"
+        }, SectionAdd)
+
+        local dropdownCardStroke = Custom:ApplyCardStyle(Dropdown, 6)
+
+        local DropdownButton = Custom:Create("TextButton", {
+          Font = Enum.Font.SourceSans,
+          Text = "",
+          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextSize = 14,
+          BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Size = UDim2.new(1, 0, 1, 0),
+          Name = "ToggleButton"
+        }, Dropdown)
+
+        local DropdownTitle = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamBold,
+          Text = Title,
+          TextColor3 = Color3.fromRGB(230, 230, 230),
+          TextSize = 13,
+          TextWrapped = true,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Top,
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 10, 0, 10),
+          Size = UDim2.new(1, -180, 0, 13),
+          Name = "DropdownTitle",
+          Parent = Dropdown
+        })
+
+        local DropdownContent = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamSemibold,
+          Text = Content,
+          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextSize = 12,
+          TextTransparency = 0.6,
+          TextWrapped = true,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Bottom,
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 10, 0, 23),
+          Size = UDim2.new(1, -180, 0, 12),
+          Name = "DropdownContent",
+          Parent = Dropdown
+        })
+        
+        DropdownContent.TextWrapped = true
+        local currentDropdownBoxHeight = 30
+        local refreshDropdownSize = bindItemResize(Dropdown, DropdownTitle, DropdownContent, {
+          widthOffset = -180,
+          minContentHeight = 12,
+          contentGap = 0,
+          extraHeightFn = function()
+            return currentDropdownBoxHeight + 14
+          end,
+          onResized = UpdateSizeSection
+        })
+
+        local SelectOptionsFrame = Custom:Create("Frame", {
+          AnchorPoint = Vector2.new(1, 0.5),
+          Position = UDim2.new(1, -10, 0.5, 0),
+          Size = UDim2.new(0, 148, 0, 30),
+          Name = "SelectOptionsFrame",
+          LayoutOrder = CountDropdown
+        }, Dropdown)
+
+        local dropdownPillStroke = Custom:ApplyPillStyle(SelectOptionsFrame, 6)
+        Custom:BindHoverHighlight(DropdownButton, Dropdown, dropdownCardStroke, 0.14, 0.08, 0.92, 0.82)
+
+        DropdownButton.Activated:Connect(function()
+          if not MoreBlur.Visible then
+            if activeDropdownStroke and activeDropdownStroke ~= dropdownPillStroke then
+              TweenService:Create(activeDropdownStroke, TweenInfo.new(0.14), { Transparency = 0.82 }):Play()
+            end
+            activeDropdownStroke = dropdownPillStroke
+            TweenService:Create(dropdownPillStroke, TweenInfo.new(0.16), { Transparency = 0.45 }):Play()
+
+            MoreBlur.Visible = true
+
+            local tweenInfo = TweenInfo.new(0.1)
+
+            DropPageLayout:JumpToIndex(SelectOptionsFrame.LayoutOrder)
+
+            local DropdownTween = TweenService:Create(DropdownSelect, tweenInfo, {Position = UDim2.new(1, -11, 0.5, 0)})
+
+            DropdownTween:Play()
+          end
+        end)
+
+        local OptionSelecting = Custom:Create("TextLabel", {
+          Font = Enum.Font.GothamSemibold,
+          Text = "",
+          TextColor3 = Color3.fromRGB(235, 235, 242),
+          TextSize = 12,
+          TextTransparency = 0.48,
+          TextWrapped = true,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          TextYAlignment = Enum.TextYAlignment.Center,
+          AnchorPoint = Vector2.new(0, 0.5),
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Position = UDim2.new(0, 8, 0.5, 0),
+          Size = UDim2.new(1, -32, 1, -8),
+          Name = "OptionSelecting",
+        }, SelectOptionsFrame)
+
+        local function UpdateDropdownLayout()
+          local selBounds = MeasureTextSize(OptionSelecting.Text or "", OptionSelecting.TextSize, OptionSelecting.Font, 116)
+          local selH = selBounds and math.max(14, selBounds.Y) or 14
+          currentDropdownBoxHeight = math.max(30, selH + 12)
+          if SelectOptionsFrame.Size.Y.Offset ~= currentDropdownBoxHeight then
+            SelectOptionsFrame.Size = UDim2.new(0, 148, 0, currentDropdownBoxHeight)
+          end
+          refreshDropdownSize()
+        end
+
+        local OptionImg = Custom:Create("ImageLabel", {
+          Image = "rbxassetid://90200523188815",
+          ImageColor3 = Color3.fromRGB(205, 205, 215),
+          AnchorPoint = Vector2.new(1, 0.5),
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Position = UDim2.new(1, -4, 0.5, 0),
+          Size = UDim2.new(0, 18, 0, 18),
+          Name = "OptionImg",
+        }, SelectOptionsFrame)
+
+        local ScrollSelect = Custom:Create("ScrollingFrame", {
+          CanvasSize = UDim2.new(0, 0, 0, 0),
+          ScrollBarImageColor3 = Color3.fromRGB(220, 220, 225),
+          ScrollBarImageTransparency = 0.35,
+          ScrollBarThickness = 2,
+          VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+          ClipsDescendants = true,
+          Active = true,
+          LayoutOrder = CountDropdown,
+          BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+          BackgroundTransparency = 0.999,
+          BorderColor3 = Color3.fromRGB(30, 30, 30),
+          BorderSizePixel = 0,
+          Size = UDim2.new(1, 0, 1, 0),
+          Name = "ScrollSelect",
+        }, DropdownFolder)
+
+        local DropListLayout = Custom:Create("UIListLayout", {
+          Padding = UDim.new(0, 3),
+          SortOrder = Enum.SortOrder.LayoutOrder,
+        }, ScrollSelect)
+
+        Custom:Create("UIPadding", {
+          PaddingLeft = UDim.new(0, 1),
+          PaddingRight = UDim.new(0, 1),
+          PaddingTop = UDim.new(0, 1),
+          PaddingBottom = UDim.new(0, 2),
+        }, ScrollSelect)
+
+        local function UpdateCanvasSize()
+          local scale = getReadyScale()
+          if not scale then return end
+          local contentY = math.floor((DropListLayout.AbsoluteContentSize.Y / scale) + 0.5)
+          ScrollSelect.CanvasSize = UDim2.new(0, 0, 0, contentY + 6)
+        end
+
+        DropListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(UpdateCanvasSize)
+        registerScrollFrame(ScrollSelect, UpdateCanvasSize)
+
+        local SearchBar = Custom:Create("TextBox", {
+          Font = Enum.Font.GothamSemibold,
+          PlaceholderText = "Search...",
+          PlaceholderColor3 = Color3.fromRGB(130, 130, 140),
+          Text = "",
+          TextColor3 = Color3.fromRGB(242, 242, 246),
+          TextSize = 12,
+          TextXAlignment = Enum.TextXAlignment.Left,
+          LayoutOrder = -1,
+          Size = UDim2.new(1, 0, 0, 26),
+          Name = "SearchBar"
+        }, ScrollSelect)
+
+        local searchPillStroke = Custom:ApplyPillStyle(SearchBar, 5)
+        SearchBar.BackgroundColor3 = Color3.fromRGB(14, 14, 17)
+        SearchBar.BackgroundTransparency = 0
+        Custom:Create("UIPadding", {
+          PaddingLeft = UDim.new(0, 10),
+          PaddingRight = UDim.new(0, 8),
+        }, SearchBar)
+        SearchBar.Focused:Connect(function()
+          TweenService:Create(searchPillStroke, TweenInfo.new(0.14), { Transparency = 0.45 }):Play()
+        end)
+        SearchBar.FocusLost:Connect(function()
+          TweenService:Create(searchPillStroke, TweenInfo.new(0.14), { Transparency = 0.82 }):Play()
+        end)
+
+        SearchBar:GetPropertyChangedSignal("Text"):Connect(function()
+          local SearchText = string.lower(SearchBar.Text)
+
+          for _, v in pairs(ScrollSelect:GetChildren()) do
+            if v:IsA("Frame") and v.Name == "Option" and v.Name ~= "SearchBar" then
+              local OptionText = v:FindFirstChild("OptionText")
+              if OptionText then
+                v.Visible = string.find(string.lower(OptionText.Text), SearchText) ~= nil
+              end
+            end
+          end
+
+          ScrollSelect.CanvasPosition = Vector2.new(0, 0)
+          resetScrollState(ScrollSelect)
+          UpdateCanvasSize()
+        end)
+
+        local DropCount = 0
+
+        function Funcs_Dropdown:Clear()
+          for _, DropFrame in pairs(ScrollSelect:GetChildren()) do
+            if DropFrame.Name == "Option" then
+              DropFrame:Destroy()
+            end
+          end
+          Funcs_Dropdown.Value = {}
+          Funcs_Dropdown.Options = {}
+          OptionSelecting.Text = "Select Options"
+          OptionSelecting.TextTransparency = 0.48
+          DropCount = 0
+          ScrollSelect.CanvasPosition = Vector2.new(0, 0)
+          resetScrollState(ScrollSelect)
+          UpdateDropdownLayout()
+          UpdateCanvasSize()
+        end
+        
+        function Funcs_Dropdown:Set(Value)
+          Funcs_Dropdown.Value = Value or Funcs_Dropdown.Value
+
+          for _, Drop in pairs(ScrollSelect:GetChildren()) do
+            if Drop:IsA("Frame") and Drop.Name == "Option" then
+              local isTextFound = table.find(Funcs_Dropdown.Value, Drop.OptionText.Text)
+              local tweenInfoInOut = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+
+              local Size = isTextFound and UDim2.new(0, 2, 0, 14) or UDim2.new(0, 0, 0, 0)
+              local BackgroundTransparency = isTextFound and 0.90 or 0.999
+              local Transparency = isTextFound and 0 or 0.999
+              local TextColor = isTextFound and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(205, 205, 214)
+          
+              TweenService:Create(Drop.ChooseFrame, tweenInfoInOut, {Size = Size}):Play()
+              TweenService:Create(Drop.ChooseFrame.UIStroke, tweenInfoInOut, {Transparency = Transparency}):Play()
+              TweenService:Create(Drop, tweenInfoInOut, {BackgroundTransparency = BackgroundTransparency}):Play()
+              TweenService:Create(Drop.OptionText, tweenInfoInOut, {TextColor3 = TextColor}):Play()
+            end
+          end
+        
+          local DropdownValueTable = table.concat(Funcs_Dropdown.Value, ", ")
+          OptionSelecting.Text = DropdownValueTable ~= "" and DropdownValueTable or "Select Options"
+          OptionSelecting.TextTransparency = DropdownValueTable ~= "" and 0.08 or 0.48
+          UpdateDropdownLayout()
+          Callback(Funcs_Dropdown.Value)
+        end
+
+        function Funcs_Dropdown:AddOption(OptionName)
+          OptionName = OptionName or "Option"
+  
+          local Option = Custom:Create("Frame", {
+            BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+            BackgroundTransparency = 0.999,
+            BorderColor3 = Color3.fromRGB(30, 30, 30),
+            BorderSizePixel = 0,
+            LayoutOrder = DropCount,
+            Size = UDim2.new(1, 0, 0, 30),
+            Name = "Option"
+          }, ScrollSelect)
+  
+          Custom:Create("UICorner", {
+            CornerRadius = UDim.new(0, 5)
+          }, Option)
+  
+          local OptionButton = Custom:Create("TextButton", {
+            Font = Enum.Font.GothamBold,
+            Text = "",
+            TextColor3 = Color3.fromRGB(255, 255, 255),
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+            BackgroundTransparency = 0.999,
+            BorderColor3 = Color3.fromRGB(30, 30, 30),
+            BorderSizePixel = 0,
+            Size = UDim2.new(1, 0, 1, 0),
+            Name = "OptionButton"
+          }, Option)
+  
+          local OptionText = Custom:Create("TextLabel", {
+            Font = Enum.Font.GothamBold,
+            Text = OptionName,
+            TextSize = 13,
+            TextWrapped = true,
+            TextColor3 = Color3.fromRGB(205, 205, 214),
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            BackgroundColor3 = Color3.fromRGB(18, 18, 18),
+            BackgroundTransparency = 0.999,
+            BorderColor3 = Color3.fromRGB(30, 30, 30),
+            BorderSizePixel = 0,
+            Position = UDim2.new(0, 16, 0, 0),
+            Size = UDim2.new(1, -22, 1, 0),
+            Name = "OptionText"
+          }, Option)
+
+          OptionButton.MouseEnter:Connect(function()
+            if not table.find(Funcs_Dropdown.Value, OptionName) then
+              TweenService:Create(Option, TweenInfo.new(0.14), { BackgroundTransparency = 0.955 }):Play()
+              TweenService:Create(OptionText, TweenInfo.new(0.14), { TextColor3 = Color3.fromRGB(238, 238, 244) }):Play()
+            end
+          end)
+          OptionButton.MouseLeave:Connect(function()
+            if not table.find(Funcs_Dropdown.Value, OptionName) then
+              TweenService:Create(Option, TweenInfo.new(0.14), { BackgroundTransparency = 0.999 }):Play()
+              TweenService:Create(OptionText, TweenInfo.new(0.14), { TextColor3 = Color3.fromRGB(205, 205, 214) }):Play()
+            end
+          end)
+
+          local lastOptWidth = 124
+          local function UpdateOptionSize()
+            local scale = getReadyScale()
+            local availW = scale and (OptionText.AbsoluteSize.X / scale) or lastOptWidth
+            if availW <= 10 then
+              availW = lastOptWidth
+            else
+              lastOptWidth = availW
+            end
+            local bounds = MeasureTextSize(OptionName, OptionText.TextSize, OptionText.Font, availW)
+            local textH = bounds and math.max(13, bounds.Y) or 13
+            local targetH = math.max(30, textH + 14)
+            if Option.Size.Y.Offset ~= targetH then
+              Option.Size = UDim2.new(1, 0, 0, targetH)
+              UpdateCanvasSize()
+            end
+          end
+
+          UpdateOptionSize()
+          OptionText:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+            if getReadyScale() then
+              UpdateOptionSize()
+            end
+          end)
+  
+          local ChooseFrame = Custom:Create("Frame", {
+            AnchorPoint = Vector2.new(0, 0.5),
+            BackgroundColor3 = Custom.ColorRGB,
+            BorderColor3 = Color3.fromRGB(30, 30, 30),
+            BorderSizePixel = 0,
+            Position = UDim2.new(0, 5, 0.5, 0),
+            Size = UDim2.new(0, 0, 0, 0),
+            Name = "ChooseFrame"
+          }, Option)
+  
+          Custom:Create("UIStroke", {
+            Color = Custom.ColorRGB,
+            Thickness = 1,
+            Transparency = 0.999
+          }, ChooseFrame)
+  
+          Custom:Create("UICorner", { CornerRadius = UDim.new(1, 0) }, ChooseFrame)
+  
+          OptionButton.Activated:Connect(function()
+            CircleClick(OptionButton, Player:GetMouse().X, Player:GetMouse().Y)
+
+            if Multi then
+              local existingIndex = table.find(Funcs_Dropdown.Value, OptionName)
+              if existingIndex then
+                table.remove(Funcs_Dropdown.Value, existingIndex)
+              else
+                table.insert(Funcs_Dropdown.Value, OptionName)
+              end
+            else
+              Funcs_Dropdown.Value = {OptionName}
+            end
+
+            Funcs_Dropdown:Set(Funcs_Dropdown.Value)
+          end)
+        
+          UpdateCanvasSize()
+
+          DropCount += 1
+        end
+
+        function Funcs_Dropdown:Refresh(RefreshList, Selecting)
+          RefreshList = RefreshList or {}
+          Selecting = Selecting or {}
+          
+          Funcs_Dropdown:Clear()
+          
+          for _, Drop in ipairs(RefreshList) do
+            Funcs_Dropdown:AddOption(Drop)
+          end
+      
+          Funcs_Dropdown.Options = RefreshList
+          Funcs_Dropdown:Set(Selecting)
+        end
+      
+        Funcs_Dropdown:Refresh(Funcs_Dropdown.Options, Funcs_Dropdown.Value)
+      
+        ItemCount += 1
+        CountDropdown += 1
+        return Funcs_Dropdown
+      end
+
+      ItemCount += 1
+      return Item
+    end
+
+    CountTab += 1
+    RecalcTabHeight()
+    return Sections
+  end
+
+  function Tabs:ToggleUI()
+      if isWindowOpen then
+          closeWindow()
+      else
+          openWindow()
+      end
+  end
+
+  return Tabs
+end
+
+
+
+  return Speed_Library

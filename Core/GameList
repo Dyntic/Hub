@@ -1,0 +1,9 @@
+return {
+    isKeylessMode = false,
+
+    statsEnabled = true,
+    statsEndpoint = "https://dyntic-stats-worker.skedz.workers.dev",
+
+    keyless = {
+    },
+}
