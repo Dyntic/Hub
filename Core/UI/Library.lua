@@ -976,7 +976,7 @@ local function GetIcon(name)
     return "rbxassetid://10723407389" -- fallback to default settings icon if not found
 end
  do
-  Custom.ColorRGB = Color3.fromRGB(255, 255, 255)
+  Custom.ColorRGB = Color3.fromRGB(78, 148, 255)
 
   function Custom:Create(Name, Properties, Parent)
     local _instance = Instance.new(Name)
@@ -997,8 +997,8 @@ end
   end
 
   function Custom:ApplyCardStyle(frame, radius)
-    frame.BackgroundColor3 = Color3.fromRGB(26, 26, 30)
-    frame.BackgroundTransparency = 0.14
+    frame.BackgroundColor3 = Color3.fromRGB(13, 21, 38)
+    frame.BackgroundTransparency = 0.12
     frame.BorderSizePixel = 0
 
     self:Create("UICorner", {
@@ -1006,16 +1006,16 @@ end
     }, frame)
 
     return self:Create("UIStroke", {
-      Color = Color3.fromRGB(255, 255, 255),
+      Color = Color3.fromRGB(92, 152, 255),
       Thickness = 1,
-      Transparency = 0.92,
+      Transparency = 0.86,
       ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     }, frame)
   end
 
   function Custom:ApplyPillStyle(frame, radius)
-    frame.BackgroundColor3 = Color3.fromRGB(16, 16, 19)
-    frame.BackgroundTransparency = 0.1
+    frame.BackgroundColor3 = Color3.fromRGB(8, 14, 27)
+    frame.BackgroundTransparency = 0.08
     frame.BorderSizePixel = 0
 
     self:Create("UICorner", {
@@ -1023,9 +1023,9 @@ end
     }, frame)
 
     return self:Create("UIStroke", {
-      Color = Color3.fromRGB(255, 255, 255),
+      Color = Color3.fromRGB(92, 152, 255),
       Thickness = 1,
-      Transparency = 0.82,
+      Transparency = 0.76,
       ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     }, frame)
   end
@@ -1074,6 +1074,93 @@ end
 
 Custom:EnabledAFK()
 
+local dynticUiLogoAsset = nil
+local dynticUiLogoFetching = false
+local dynticUiLogoCallbacks = {}
+local DYNTIC_UI_LOGO_URL = "https://raw.githubusercontent.com/dyntic/Hub/main/Core/Logo/Dyntic.png"
+local DYNTIC_UI_LOGO_FILE = "DynticHub_Logo_v2.png"
+local DYNTIC_UI_LOGO_FALLBACK = "rbxassetid://10734951367"
+
+local function resolveCachedDynticUiLogo()
+  if dynticUiLogoAsset then
+    return dynticUiLogoAsset, true
+  end
+
+  if type(isfile) == "function" and type(delfile) == "function" then
+    for _, legacyName in ipairs({ "SkedzHub_Logo_v1.png", "SkedzHub_Logo_v2.png", "SkedzHub_Logo_v3.png", "SkedzHub_Logo_v4.png", "DynticHub_Logo_v1.png" }) do
+      local oldOk, oldExists = pcall(isfile, legacyName)
+      if oldOk and oldExists then
+        pcall(delfile, legacyName)
+      end
+    end
+  end
+
+  local customAssetFn = (type(getcustomasset) == "function" and getcustomasset)
+    or (type(getsynasset) == "function" and getsynasset)
+    or nil
+
+  if customAssetFn and type(isfile) == "function" then
+    local existsOk, exists = pcall(isfile, DYNTIC_UI_LOGO_FILE)
+    if existsOk and exists == true then
+      local assetOk, assetId = pcall(customAssetFn, DYNTIC_UI_LOGO_FILE)
+      if assetOk and type(assetId) == "string" and assetId ~= "" then
+        dynticUiLogoAsset = assetId
+        task.spawn(function()
+          pcall(function()
+            game:GetService("ContentProvider"):PreloadAsync({ assetId })
+          end)
+        end)
+        return assetId, true
+      end
+    end
+  end
+
+  return DYNTIC_UI_LOGO_FALLBACK, false
+end
+
+local function ensureDynticUiLogo(onReady)
+  local assetId, isCustom = resolveCachedDynticUiLogo()
+  if isCustom then
+    return assetId, true
+  end
+
+  if type(onReady) == "function" then
+    table.insert(dynticUiLogoCallbacks, onReady)
+  end
+
+  local customAssetFn = (type(getcustomasset) == "function" and getcustomasset)
+    or (type(getsynasset) == "function" and getsynasset)
+    or nil
+
+  if not dynticUiLogoFetching and customAssetFn and type(writefile) == "function" then
+    dynticUiLogoFetching = true
+    task.spawn(function()
+      local ok, body = pcall(function()
+        return game:HttpGet(DYNTIC_UI_LOGO_URL)
+      end)
+      if ok and type(body) == "string" and #body > 100 and body:sub(2, 4) == "PNG" then
+        local writeOk = pcall(writefile, DYNTIC_UI_LOGO_FILE, body)
+        if writeOk then
+          local assetOk, loadedId = pcall(customAssetFn, DYNTIC_UI_LOGO_FILE)
+          if assetOk and type(loadedId) == "string" and loadedId ~= "" then
+            dynticUiLogoAsset = loadedId
+            pcall(function()
+              game:GetService("ContentProvider"):PreloadAsync({ loadedId })
+            end)
+            for _, cb in ipairs(dynticUiLogoCallbacks) do
+              pcall(cb, loadedId)
+            end
+          end
+        end
+      end
+      dynticUiLogoCallbacks = {}
+      dynticUiLogoFetching = false
+    end)
+  end
+
+  return DYNTIC_UI_LOGO_FALLBACK, false
+end
+
 local function OpenClose()
   local TargetParent = GetSafeGuiParent()
   if TargetParent:FindFirstChild("Dyntic_SpeedHubX_Logo") then
@@ -1086,31 +1173,95 @@ local function OpenClose()
   }, TargetParent)
 
   local Close_ImageButton = Custom:Create("ImageButton", {
-    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
-    BorderColor3 = Color3.fromRGB(255, 0, 0),
-    BackgroundTransparency = 1,
-    Position = UDim2.new(0.1021, 0, 0.0743, 0),
-    Size = UDim2.new(0, 59, 0, 49),
-    Image = "rbxassetid://96768511234361",
+    Name = "DynticToggleButton",
+    BackgroundColor3 = Color3.fromRGB(7, 12, 24),
+    BackgroundTransparency = 0.05,
+    BorderSizePixel = 0,
+    Position = UDim2.new(0.08, 0, 0.12, 0),
+    Size = UDim2.new(0, 48, 0, 48),
+    Image = "",
+    AutoButtonColor = false,
+    ClipsDescendants = true,
     Visible = false,
   }, ScreenGui)
 
-  local UICorner = Custom:Create("UICorner", {
-    Name = "MainCorner",
-    CornerRadius = UDim.new(0, 9),
-  }, Close_ImageButton)
-  
-  local UIStroke = Custom:Create("UIStroke", {
-    Color = Color3.fromRGB(128, 128, 128),
-    Thickness = 1,
-    Transparency = 0.5,
-    ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+  Custom:Create("UIAspectRatioConstraint", {
+    AspectRatio = 1,
+    AspectType = Enum.AspectType.FitWithinMaxSize,
+    DominantAxis = Enum.DominantAxis.Width
   }, Close_ImageButton)
 
-  local dragging, dragStart, startPos = false, nil, nil
+  Custom:Create("UICorner", {
+    Name = "MainCorner",
+    CornerRadius = UDim.new(0, 12),
+  }, Close_ImageButton)
+
+  local btnStroke = Custom:Create("UIStroke", {
+    Color = Color3.fromRGB(78, 148, 255),
+    Thickness = 1.5,
+    Transparency = 0.25,
+    ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+  }, Close_ImageButton)
+
+  local buttonScale = Custom:Create("UIScale", {
+    Scale = 1
+  }, Close_ImageButton)
+
+  local LogoImage = Custom:Create("ImageLabel", {
+    Name = "LogoImage",
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.new(0.5, 0, 0.5, 0),
+    BackgroundTransparency = 1,
+    ScaleType = Enum.ScaleType.Fit
+  }, Close_ImageButton)
+
+  Custom:Create("UIAspectRatioConstraint", {
+    AspectRatio = 1
+  }, LogoImage)
+
+  Custom:Create("UICorner", {
+    CornerRadius = UDim.new(0, 12)
+  }, LogoImage)
+
+  local initAsset, initCustom = ensureDynticUiLogo(function(loadedId)
+    if LogoImage and LogoImage.Parent then
+      LogoImage.Image = loadedId
+      LogoImage.Size = UDim2.new(1, 0, 1, 0)
+      LogoImage.ImageColor3 = Color3.fromRGB(255, 255, 255)
+    end
+  end)
+  LogoImage.Image = initAsset
+  if initCustom then
+    LogoImage.Size = UDim2.new(1, 0, 1, 0)
+    LogoImage.ImageColor3 = Color3.fromRGB(255, 255, 255)
+  else
+    LogoImage.Size = UDim2.new(0, 24, 0, 24)
+    LogoImage.ImageColor3 = Color3.fromRGB(160, 204, 255)
+  end
+
+  local hoverInfo = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+  Close_ImageButton.MouseEnter:Connect(function()
+    TweenService:Create(buttonScale, hoverInfo, { Scale = 1.06 }):Play()
+    TweenService:Create(btnStroke, hoverInfo, { Transparency = 0.05 }):Play()
+  end)
+  Close_ImageButton.MouseLeave:Connect(function()
+    TweenService:Create(buttonScale, hoverInfo, { Scale = 1 }):Play()
+    TweenService:Create(btnStroke, hoverInfo, { Transparency = 0.25 }):Play()
+  end)
+  Close_ImageButton.MouseButton1Down:Connect(function()
+    TweenService:Create(buttonScale, TweenInfo.new(0.08, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Scale = 0.94 }):Play()
+  end)
+  Close_ImageButton.MouseButton1Up:Connect(function()
+    TweenService:Create(buttonScale, hoverInfo, { Scale = 1 }):Play()
+  end)
+
+  local dragging, dragStart, startPos, dragInput = false, nil, nil, nil
 
   local function UpdateDraggable(input)
     local delta = input.Position - dragStart
+    if delta.Magnitude > 6 then
+      Close_ImageButton:SetAttribute("WasDragged", true)
+    end
     Close_ImageButton.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
   end
 
@@ -1119,18 +1270,37 @@ local function OpenClose()
       dragging = true
       dragStart = input.Position
       startPos = Close_ImageButton.Position
-
-      input.Changed:Connect(function()
-        if input.UserInputState == Enum.UserInputState.End then
-          dragging = false
-        end
-      end)
+      dragInput = input
+      Close_ImageButton:SetAttribute("WasDragged", false)
     end
   end)
 
   Close_ImageButton.InputChanged:Connect(function(input)
-    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+      dragInput = input
+    end
+  end)
+
+  local dragChangedConn = UserInputService.InputChanged:Connect(function(input)
+    if dragging and dragStart and startPos and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
       UpdateDraggable(input)
+    end
+  end)
+
+  local dragEndedConn = UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+      dragging = false
+    end
+  end)
+
+  ScreenGui.Destroying:Connect(function()
+    if dragChangedConn then
+      dragChangedConn:Disconnect()
+      dragChangedConn = nil
+    end
+    if dragEndedConn then
+      dragEndedConn:Disconnect()
+      dragEndedConn = nil
     end
   end)
 
@@ -1175,9 +1345,9 @@ function CircleClick(Button, X, Y)
 		
 		local Circle = Instance.new("ImageLabel")
 		Circle.Image = "rbxassetid://106471194043211"
-		Circle.ImageColor3 = Color3.fromRGB(80, 80, 80)
-		Circle.ImageTransparency = 0.8999999761581421
-		Circle.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+		Circle.ImageColor3 = Color3.fromRGB(78, 148, 255)
+		Circle.ImageTransparency = 0.86
+		Circle.BackgroundColor3 = Color3.fromRGB(10, 18, 36)
 		Circle.BackgroundTransparency = 1
 		Circle.ZIndex = 10
 		Circle.Name = "Circle"
@@ -1267,7 +1437,7 @@ function Speed_Library:SetNotification(Config)
   }, NotificationLayout)
 
   local NotificationFrameReal = Custom:Create("Frame", {
-    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BackgroundColor3 = Color3.fromRGB(9, 15, 29),
     BorderColor3 = Color3.fromRGB(30, 30, 30),
     BorderSizePixel = 0,
     Position = UDim2.new(0, 400, 0, 0),
@@ -1277,6 +1447,13 @@ function Speed_Library:SetNotification(Config)
 
   Custom:Create("UICorner", {
     CornerRadius = UDim.new(0, 8)
+  }, NotificationFrameReal)
+
+  Custom:Create("UIStroke", {
+    Color = Color3.fromRGB(85, 148, 255),
+    Thickness = 1,
+    Transparency = 0.68,
+    ApplyStrokeMode = Enum.ApplyStrokeMode.Border
   }, NotificationFrameReal)
 
   local DropShadowHolder = Custom:Create("Frame", {
@@ -1317,7 +1494,7 @@ function Speed_Library:SetNotification(Config)
   local TextLabel = Custom:Create("TextLabel", {
     Font = Enum.Font.GothamBold,
     Text = Title,
-    TextColor3 = Color3.fromRGB(255, 255, 255),
+    TextColor3 = Color3.fromRGB(238, 245, 255),
     TextSize = 14,
     TextXAlignment = Enum.TextXAlignment.Left,
     BackgroundColor3 = Color3.fromRGB(18, 18, 18),
@@ -1330,8 +1507,9 @@ function Speed_Library:SetNotification(Config)
   })
 
   Custom:Create("UIStroke", {
-    Color = Color3.fromRGB(255, 255, 255),
+    Color = Color3.fromRGB(78, 148, 255),
     Thickness = 0.3,
+    Transparency = 0.75,
     Parent = TextLabel
   })
 
@@ -1364,7 +1542,7 @@ function Speed_Library:SetNotification(Config)
   local Close = Custom:Create("TextButton", {
     Font = Enum.Font.SourceSans,
     Text = "X",
-    TextColor3 = Color3.fromRGB(255, 255, 255),
+    TextColor3 = Color3.fromRGB(215, 230, 255),
     TextSize = 18,
     AnchorPoint = Vector2.new(1, 0.5),
     BackgroundColor3 = Color3.fromRGB(18, 18, 18),
@@ -1379,14 +1557,13 @@ function Speed_Library:SetNotification(Config)
 
   local TextLabel2 = Custom:Create("TextLabel", {
     Font = Enum.Font.GothamBold,
-    TextColor3 = Color3.fromRGB(255, 255, 255),
     TextSize = 13,
     Text = Content,
     TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Top,
     BackgroundColor3 = Color3.fromRGB(18, 18, 18),
     BackgroundTransparency = 0.999,
-    TextColor3 = Color3.fromRGB(150, 150, 150),
+    TextColor3 = Color3.fromRGB(168, 188, 222),
     BorderColor3 = Color3.fromRGB(30, 30, 30),
     BorderSizePixel = 0,
     Position = UDim2.new(0, 10, 0, 27),
@@ -1474,7 +1651,7 @@ function Speed_Library:CreateWindow(Config)
 
   local DropShadow = Custom:Create("ImageLabel", {
     Image = "",
-    ImageColor3 = Color3.fromRGB(15, 15, 15),
+    ImageColor3 = Color3.fromRGB(5, 9, 20),
     ImageTransparency = 0.5,
     ScaleType = Enum.ScaleType.Slice,
     SliceCenter = Rect.new(49, 49, 450, 450),
@@ -1489,8 +1666,8 @@ function Speed_Library:CreateWindow(Config)
 
   local Main = Custom:Create("Frame", {
     AnchorPoint = Vector2.new(0.5, 0.5),
-    BackgroundColor3 = Color3.fromRGB(15, 15, 17),
-    BackgroundTransparency = 0.08,
+    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BackgroundTransparency = 0.04,
     BorderColor3 = Color3.fromRGB(30, 30, 30),
     BorderSizePixel = 0,
     Position = UDim2.new(0.5, 0, 0.5, 0),
@@ -1502,10 +1679,18 @@ function Speed_Library:CreateWindow(Config)
     CornerRadius = UDim.new(0, 8)
   }, Main)
 
+  Custom:Create("UIGradient", {
+    Rotation = 90,
+    Color = ColorSequence.new({
+      ColorSequenceKeypoint.new(0, Color3.fromRGB(11, 18, 35)),
+      ColorSequenceKeypoint.new(1, Color3.fromRGB(6, 10, 21))
+    })
+  }, Main)
+
   Custom:Create("UIStroke", {
-    Color = Color3.fromRGB(255, 255, 255),
+    Color = Color3.fromRGB(85, 148, 255),
     Thickness = 1.2,
-    Transparency = 0.85
+    Transparency = 0.72
   }, Main)
 
   local Top = Custom:Create("Frame", {
@@ -1517,19 +1702,62 @@ function Speed_Library:CreateWindow(Config)
     Name = "Top"
   }, Main)
 
+  local TopLogo = Custom:Create("Frame", {
+    AnchorPoint = Vector2.new(0, 0.5),
+    Position = UDim2.new(0, 10, 0.5, 0),
+    Size = UDim2.new(0, 22, 0, 22),
+    BackgroundColor3 = Color3.fromRGB(9, 16, 34),
+    BorderSizePixel = 0,
+    ClipsDescendants = true,
+    Name = "TopLogo"
+  }, Top)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, TopLogo)
+  Custom:Create("UIStroke", {
+    Color = Color3.fromRGB(82, 148, 255),
+    Thickness = 1,
+    Transparency = 0.45,
+    ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+  }, TopLogo)
+
+  local TopLogoImg = Custom:Create("ImageLabel", {
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.new(0.5, 0, 0.5, 0),
+    BackgroundTransparency = 1,
+    ScaleType = Enum.ScaleType.Fit,
+    Name = "TopLogoImg"
+  }, TopLogo)
+  Custom:Create("UIAspectRatioConstraint", { AspectRatio = 1 }, TopLogoImg)
+
+  local topAsset, topCustom = ensureDynticUiLogo(function(loadedId)
+    if TopLogoImg and TopLogoImg.Parent then
+      TopLogoImg.Image = loadedId
+      TopLogoImg.Size = UDim2.new(1, 0, 1, 0)
+      TopLogoImg.ImageColor3 = Color3.fromRGB(255, 255, 255)
+    end
+  end)
+  TopLogoImg.Image = topAsset
+  if topCustom then
+    TopLogoImg.Size = UDim2.new(1, 0, 1, 0)
+    TopLogoImg.ImageColor3 = Color3.fromRGB(255, 255, 255)
+  else
+    TopLogoImg.Size = UDim2.new(0, 14, 0, 14)
+    TopLogoImg.ImageColor3 = Color3.fromRGB(160, 204, 255)
+  end
+
   local TextLabel = Custom:Create("TextLabel", {
     Font = Enum.Font.GothamBold,
     Text = Title,
-    TextColor3 = Color3.fromRGB(255, 255, 255),
+    TextColor3 = Color3.fromRGB(240, 246, 255),
     TextSize = 14,
     TextWrapped = true,
+    TextTruncate = Enum.TextTruncate.AtEnd,
     TextXAlignment = Enum.TextXAlignment.Left,
     BackgroundColor3 = Color3.fromRGB(18, 18, 18),
     BackgroundTransparency = 0.9990000128746033,
     BorderColor3 = Color3.fromRGB(30, 30, 30),
     BorderSizePixel = 0,
-    Size = UDim2.new(1, -100, 1, 0),
-    Position = UDim2.new(0, 10, 0, 0)
+    Size = UDim2.new(1, -128, 1, 0),
+    Position = UDim2.new(0, 38, 0, 0)
   }, Top)
 
   Custom:Create("UICorner", {}, Top)
@@ -1553,8 +1781,8 @@ function Speed_Library:CreateWindow(Config)
     BackgroundTransparency = 0.9990000128746033,
     BorderColor3 = Color3.fromRGB(30, 30, 30),
     BorderSizePixel = 0,
-    Size = UDim2.new(1, -(titleTextWidth + 104), 1, 0),
-    Position = UDim2.new(0, titleTextWidth + 15, 0, 0)
+    Size = UDim2.new(1, -(titleTextWidth + 132), 1, 0),
+    Position = UDim2.new(0, titleTextWidth + 43, 0, 0)
   }, Top)
 
   Custom:Create("UIStroke", {
@@ -1565,10 +1793,10 @@ function Speed_Library:CreateWindow(Config)
   local Close = Custom:Create("TextButton", {
     Font = Enum.Font.GothamBold,
     Text = "X",
-    TextColor3 = Color3.fromRGB(235, 235, 240),
+    TextColor3 = Color3.fromRGB(218, 232, 255),
     TextSize = 13,
     AnchorPoint = Vector2.new(1, 0.5),
-    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BackgroundColor3 = Color3.fromRGB(78, 148, 255),
     BackgroundTransparency = 0.999,
     BorderColor3 = Color3.fromRGB(30, 30, 30),
     BorderSizePixel = 0,
@@ -1578,19 +1806,19 @@ function Speed_Library:CreateWindow(Config)
   }, Top)
   Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, Close)
   Close.MouseEnter:Connect(function()
-    TweenService:Create(Close, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(220, 65, 70), BackgroundTransparency = 0.25, TextColor3 = Color3.fromRGB(255, 255, 255) }):Play()
+    TweenService:Create(Close, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(220, 65, 70), BackgroundTransparency = 0.22, TextColor3 = Color3.fromRGB(255, 255, 255) }):Play()
   end)
   Close.MouseLeave:Connect(function()
-    TweenService:Create(Close, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(255, 255, 255), BackgroundTransparency = 0.999, TextColor3 = Color3.fromRGB(235, 235, 240) }):Play()
+    TweenService:Create(Close, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(78, 148, 255), BackgroundTransparency = 0.999, TextColor3 = Color3.fromRGB(218, 232, 255) }):Play()
   end)
 
   local Min = Custom:Create("TextButton", {
     Font = Enum.Font.GothamBold,
     Text = "-",
-    TextColor3 = Color3.fromRGB(235, 235, 240),
+    TextColor3 = Color3.fromRGB(218, 232, 255),
     TextSize = 16,
     AnchorPoint = Vector2.new(1, 0.5),
-    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+    BackgroundColor3 = Color3.fromRGB(78, 148, 255),
     BackgroundTransparency = 0.999,
     BorderColor3 = Color3.fromRGB(30, 30, 30),
     BorderSizePixel = 0,
@@ -1599,7 +1827,7 @@ function Speed_Library:CreateWindow(Config)
     Name = "Min"
   }, Top)
   Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, Min)
-  Custom:BindHoverHighlight(Min, Min, nil, 0.999, 0.90, nil, nil)
+  Custom:BindHoverHighlight(Min, Min, nil, 0.999, 0.84, nil, nil)
 
   local LayersTab = Custom:Create("Frame", {
     BackgroundColor3 = Color3.fromRGB(18, 18, 18),
@@ -1617,8 +1845,8 @@ function Speed_Library:CreateWindow(Config)
 
   Custom:Create("Frame", {
     AnchorPoint = Vector2.new(0.5, 0),
-    BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-    BackgroundTransparency = 0.92,
+    BackgroundColor3 = Color3.fromRGB(85, 148, 255),
+    BackgroundTransparency = 0.84,
     BorderColor3 = Color3.fromRGB(30, 30, 30),
     BorderSizePixel = 0,
     Position = UDim2.new(0.5, 0, 0, 38),
@@ -1643,7 +1871,7 @@ function Speed_Library:CreateWindow(Config)
   local NameTab = Custom:Create("TextLabel", {
     Font = Enum.Font.GothamBold,
     Text = "",
-    TextColor3 = Color3.fromRGB(255, 255, 255),
+    TextColor3 = Color3.fromRGB(240, 246, 255),
     TextSize = 24,
     TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left,
@@ -2026,12 +2254,18 @@ function Speed_Library:CreateWindow(Config)
     closeWindow()
   end)
 
-  Open_Close.Activated:Connect(openWindow)
+  Open_Close.Activated:Connect(function()
+    if Open_Close:GetAttribute("WasDragged") then
+      Open_Close:SetAttribute("WasDragged", false)
+      return
+    end
+    openWindow()
+  end)
 
 
   local ConfirmationOverlay = Custom:Create("Frame", {
       Name = "ConfirmationOverlay",
-      BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+      BackgroundColor3 = Color3.fromRGB(3, 6, 14),
       BackgroundTransparency = 1,
       BorderSizePixel = 0,
       Size = UDim2.new(1, 0, 1, 0),
@@ -2042,8 +2276,8 @@ function Speed_Library:CreateWindow(Config)
   
   local ConfirmationModal = Custom:Create("Frame", {
       Name = "ConfirmationModal",
-      BackgroundColor3 = Color3.fromRGB(18, 18, 21),
-      BackgroundTransparency = 0.05,
+      BackgroundColor3 = Color3.fromRGB(9, 15, 30),
+      BackgroundTransparency = 0.04,
       Position = UDim2.new(0.5, 0, 0.5, 0),
       AnchorPoint = Vector2.new(0.5, 0.5),
       Size = UDim2.new(0, 0, 0, 0),
@@ -2052,7 +2286,7 @@ function Speed_Library:CreateWindow(Config)
   }, ConfirmationOverlay)
   
   Custom:Create("UICorner", { CornerRadius = UDim.new(0, 8) }, ConfirmationModal)
-  Custom:Create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Thickness = 1.2, Transparency = 0.84 }, ConfirmationModal)
+  Custom:Create("UIStroke", { Color = Color3.fromRGB(85, 148, 255), Thickness = 1.2, Transparency = 0.70 }, ConfirmationModal)
   
   local WarningIcon = Custom:Create("ImageLabel", {
       Name = "WarningIcon",
@@ -2068,7 +2302,7 @@ function Speed_Library:CreateWindow(Config)
       Name = "ConfirmText",
       Font = Enum.Font.GothamSemibold,
       Text = "Are you sure you want\nto close the UI?",
-      TextColor3 = Color3.fromRGB(240, 240, 240),
+      TextColor3 = Color3.fromRGB(236, 244, 255),
       TextSize = 14,
       TextXAlignment = Enum.TextXAlignment.Left,
       BackgroundTransparency = 1,
@@ -2090,44 +2324,44 @@ function Speed_Library:CreateWindow(Config)
       Name = "YesBtn",
       Font = Enum.Font.GothamBold,
       Text = "Yes",
-      TextColor3 = Color3.fromRGB(255, 255, 255),
+      TextColor3 = Color3.fromRGB(238, 246, 255),
       TextSize = 13,
-      BackgroundColor3 = Color3.fromRGB(28, 28, 32),
+      BackgroundColor3 = Color3.fromRGB(16, 26, 48),
       Size = UDim2.new(0.4, 0, 0.6, 0),
       Position = UDim2.new(0.06, 0, 0.2, 0),
       ZIndex = 1002
   }, ButtonContainer)
   Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, YesBtn)
-  local yesStroke = Custom:Create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Thickness = 1, Transparency = 0.86 }, YesBtn)
+  local yesStroke = Custom:Create("UIStroke", { Color = Color3.fromRGB(92, 152, 255), Thickness = 1, Transparency = 0.78 }, YesBtn)
   YesBtn.MouseEnter:Connect(function()
       TweenService:Create(YesBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(190, 55, 62) }):Play()
-      TweenService:Create(yesStroke, TweenInfo.new(0.14), { Transparency = 0.65 }):Play()
+      TweenService:Create(yesStroke, TweenInfo.new(0.14), { Transparency = 0.55 }):Play()
   end)
   YesBtn.MouseLeave:Connect(function()
-      TweenService:Create(YesBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(28, 28, 32) }):Play()
-      TweenService:Create(yesStroke, TweenInfo.new(0.14), { Transparency = 0.86 }):Play()
+      TweenService:Create(YesBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(16, 26, 48) }):Play()
+      TweenService:Create(yesStroke, TweenInfo.new(0.14), { Transparency = 0.78 }):Play()
   end)
   
   local NoBtn = Custom:Create("TextButton", {
       Name = "NoBtn",
       Font = Enum.Font.GothamBold,
       Text = "No",
-      TextColor3 = Color3.fromRGB(255, 255, 255),
+      TextColor3 = Color3.fromRGB(238, 246, 255),
       TextSize = 13,
-      BackgroundColor3 = Color3.fromRGB(28, 28, 32),
+      BackgroundColor3 = Color3.fromRGB(16, 26, 48),
       Size = UDim2.new(0.4, 0, 0.6, 0),
       Position = UDim2.new(0.54, 0, 0.2, 0),
       ZIndex = 1002
   }, ButtonContainer)
   Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, NoBtn)
-  local noStroke = Custom:Create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Thickness = 1, Transparency = 0.86 }, NoBtn)
+  local noStroke = Custom:Create("UIStroke", { Color = Color3.fromRGB(92, 152, 255), Thickness = 1, Transparency = 0.78 }, NoBtn)
   NoBtn.MouseEnter:Connect(function()
-      TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(40, 40, 46) }):Play()
-      TweenService:Create(noStroke, TweenInfo.new(0.14), { Transparency = 0.7 }):Play()
+      TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(26, 43, 78) }):Play()
+      TweenService:Create(noStroke, TweenInfo.new(0.14), { Transparency = 0.55 }):Play()
   end)
   NoBtn.MouseLeave:Connect(function()
-      TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(28, 28, 32) }):Play()
-      TweenService:Create(noStroke, TweenInfo.new(0.14), { Transparency = 0.86 }):Play()
+      TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Color3.fromRGB(16, 26, 48) }):Play()
+      TweenService:Create(noStroke, TweenInfo.new(0.14), { Transparency = 0.78 }):Play()
   end)
   
   local promptState = 0
@@ -2225,7 +2459,7 @@ function Speed_Library:CreateWindow(Config)
 
   local DropdownSelect = Custom:Create("Frame", {
     AnchorPoint = Vector2.new(1, 0.5),
-    BackgroundColor3 = Color3.fromRGB(20, 20, 24),
+    BackgroundColor3 = Color3.fromRGB(9, 15, 29),
     BackgroundTransparency = 0,
     BorderColor3 = Color3.fromRGB(30, 30, 30),
     BorderSizePixel = 0,
@@ -2239,7 +2473,7 @@ function Speed_Library:CreateWindow(Config)
   ConnectButton.Activated:Connect(function()
     if MoreBlur.Visible then
       if activeDropdownStroke then
-        TweenService:Create(activeDropdownStroke, TweenInfo.new(0.16), { Transparency = 0.82 }):Play()
+        TweenService:Create(activeDropdownStroke, TweenInfo.new(0.16), { Transparency = 0.76 }):Play()
         activeDropdownStroke = nil
       end
       local tweenInfo = TweenInfo.new(0.2)
@@ -2259,9 +2493,9 @@ function Speed_Library:CreateWindow(Config)
   })
 
   Custom:Create("UIStroke", {
-    Color = Color3.fromRGB(255, 255, 255),
+    Color = Color3.fromRGB(85, 148, 255),
     Thickness = 1,
-    Transparency = 0.80,
+    Transparency = 0.68,
     ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
     Parent = DropdownSelect
   })
@@ -2307,7 +2541,7 @@ function Speed_Library:CreateWindow(Config)
     local Icon = GetIcon(Config[2] or Config.Icon or "")
     
     local ScrolLayers = Custom:Create("ScrollingFrame", {
-			ScrollBarImageColor3 = Color3.fromRGB(80, 80, 80),
+			ScrollBarImageColor3 = Color3.fromRGB(85, 148, 255),
 			ScrollBarImageTransparency = 1,
 			ScrollBarThickness = 0,
 			Active = true,
@@ -2338,8 +2572,8 @@ function Speed_Library:CreateWindow(Config)
     registerScrollFrame(ScrolLayers)
 
     local Tab = Custom:Create("Frame", {
-			BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-			BackgroundTransparency = CountTab == 0 and 0.92 or 0.999,
+			BackgroundColor3 = Color3.fromRGB(78, 148, 255),
+			BackgroundTransparency = CountTab == 0 and 0.86 or 0.999,
 			BorderColor3 = Color3.fromRGB(30, 30, 30),
 			BorderSizePixel = 0,
 			LayoutOrder = CountTab,
@@ -2370,7 +2604,7 @@ function Speed_Library:CreateWindow(Config)
     local TabNameLabel = Custom:Create("TextLabel", {
       Font = Enum.Font.GothamBold,
       Text = _Name,
-      TextColor3 = CountTab == 0 and Color3.fromRGB(245, 245, 248) or Color3.fromRGB(175, 175, 184),
+      TextColor3 = CountTab == 0 and Color3.fromRGB(240, 246, 255) or Color3.fromRGB(146, 168, 206),
       TextSize = 13,
       TextWrapped = true,
       TextXAlignment = Enum.TextXAlignment.Left,
@@ -2385,7 +2619,7 @@ function Speed_Library:CreateWindow(Config)
 
     local TabIconLabel = Custom:Create("ImageLabel", {
       Image = Icon,
-      ImageColor3 = CountTab == 0 and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(175, 175, 184),
+      ImageColor3 = CountTab == 0 and Color3.fromRGB(122, 182, 255) or Color3.fromRGB(146, 168, 206),
       AnchorPoint = Vector2.new(0, 0.5),
       BackgroundColor3 = Color3.fromRGB(18, 18, 18),
       BackgroundTransparency = 0.999,
@@ -2419,17 +2653,17 @@ function Speed_Library:CreateWindow(Config)
 
     TabButton.MouseEnter:Connect(function()
       if LayersPageLayout.CurrentPage ~= ScrolLayers then
-        TweenService:Create(Tab, TweenInfo.new(0.14), {BackgroundTransparency = 0.96}):Play()
-        TweenService:Create(TabNameLabel, TweenInfo.new(0.14), {TextColor3 = Color3.fromRGB(222, 222, 230)}):Play()
-        TweenService:Create(TabIconLabel, TweenInfo.new(0.14), {ImageColor3 = Color3.fromRGB(222, 222, 230)}):Play()
+        TweenService:Create(Tab, TweenInfo.new(0.14), {BackgroundTransparency = 0.93}):Play()
+        TweenService:Create(TabNameLabel, TweenInfo.new(0.14), {TextColor3 = Color3.fromRGB(210, 228, 255)}):Play()
+        TweenService:Create(TabIconLabel, TweenInfo.new(0.14), {ImageColor3 = Color3.fromRGB(210, 228, 255)}):Play()
       end
     end)
 
     TabButton.MouseLeave:Connect(function()
       if LayersPageLayout.CurrentPage ~= ScrolLayers then
         TweenService:Create(Tab, TweenInfo.new(0.14), {BackgroundTransparency = 0.999}):Play()
-        TweenService:Create(TabNameLabel, TweenInfo.new(0.14), {TextColor3 = Color3.fromRGB(175, 175, 184)}):Play()
-        TweenService:Create(TabIconLabel, TweenInfo.new(0.14), {ImageColor3 = Color3.fromRGB(175, 175, 184)}):Play()
+        TweenService:Create(TabNameLabel, TweenInfo.new(0.14), {TextColor3 = Color3.fromRGB(146, 168, 206)}):Play()
+        TweenService:Create(TabIconLabel, TweenInfo.new(0.14), {ImageColor3 = Color3.fromRGB(146, 168, 206)}):Play()
       end
     end)
 
@@ -2455,17 +2689,17 @@ function Speed_Library:CreateWindow(Config)
             local tName = TabFrame:FindFirstChild("TabName")
             local tIcon = TabFrame:FindFirstChild("FeatureImg")
             if tName then
-              TweenService:Create(tName, TweenInfo.new(0.2), {TextColor3 = Color3.fromRGB(175, 175, 184)}):Play()
+              TweenService:Create(tName, TweenInfo.new(0.2), {TextColor3 = Color3.fromRGB(146, 168, 206)}):Play()
             end
             if tIcon then
-              TweenService:Create(tIcon, TweenInfo.new(0.2), {ImageColor3 = Color3.fromRGB(175, 175, 184)}):Play()
+              TweenService:Create(tIcon, TweenInfo.new(0.2), {ImageColor3 = Color3.fromRGB(146, 168, 206)}):Play()
             end
           end
         end
   
-        local _TabT = TweenService:Create(Tab, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = 0.92})
-        TweenService:Create(TabNameLabel, TweenInfo.new(0.22), {TextColor3 = Color3.fromRGB(245, 245, 248)}):Play()
-        TweenService:Create(TabIconLabel, TweenInfo.new(0.22), {ImageColor3 = Color3.fromRGB(255, 255, 255)}):Play()
+        local _TabT = TweenService:Create(Tab, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {BackgroundTransparency = 0.86})
+        TweenService:Create(TabNameLabel, TweenInfo.new(0.22), {TextColor3 = Color3.fromRGB(240, 246, 255)}):Play()
+        TweenService:Create(TabIconLabel, TweenInfo.new(0.22), {ImageColor3 = Color3.fromRGB(122, 182, 255)}):Play()
         local _FTween = TweenService:Create(FrameChoose, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), { Position = UDim2.new(0, 2, 0, math.floor(TabHeight * 0.3) + (TabHeight + 3) * Tab.LayoutOrder) })
 
         _TabT:Play()
@@ -2524,7 +2758,7 @@ function Speed_Library:CreateWindow(Config)
         Size = UDim2.new(1, 0, 1, 0),
         Name = "SectionButton"
       }, SectionReal)
-      Custom:BindHoverHighlight(SectionButton, SectionReal, sectionStroke, 0.14, 0.08, 0.92, 0.84)
+      Custom:BindHoverHighlight(SectionButton, SectionReal, sectionStroke, 0.12, 0.05, 0.86, 0.72)
   
       local FeatureFrame = Custom:Create("Frame", {
         AnchorPoint = Vector2.new(1, 0.5),
@@ -2539,6 +2773,7 @@ function Speed_Library:CreateWindow(Config)
   
       local FeatureImg = Custom:Create("ImageLabel", {
         Image = "rbxassetid://125609963478878",
+        ImageColor3 = Color3.fromRGB(158, 188, 238),
         AnchorPoint = Vector2.new(0.5, 0.5),
         BackgroundColor3 = Color3.fromRGB(18, 18, 18),
         BackgroundTransparency = 0.9990000128746033,
@@ -2553,7 +2788,7 @@ function Speed_Library:CreateWindow(Config)
       local SectionTitle = Custom:Create("TextLabel", {
         Font = Enum.Font.GothamBold,
         Text = Title,
-        TextColor3 = Color3.fromRGB(230, 230, 230),
+        TextColor3 = Color3.fromRGB(232, 242, 255),
         TextSize = 13,
         TextWrapped = true,
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -2569,7 +2804,7 @@ function Speed_Library:CreateWindow(Config)
       }, SectionReal)
   
       local SectionDecideFrame = Custom:Create("Frame", {
-        BackgroundColor3 = Color3.fromRGB(60, 60, 60),
+        BackgroundColor3 = Color3.fromRGB(255, 255, 255),
         BorderColor3 = Color3.fromRGB(30, 30, 30),
         BorderSizePixel = 0,
         AnchorPoint = Vector2.new(0.5, 0),
@@ -2580,9 +2815,9 @@ function Speed_Library:CreateWindow(Config)
       Custom:Create("UICorner", { CornerRadius = UDim.new(1, 0) }, SectionDecideFrame)
       Custom:Create("UIGradient", {
         Color = ColorSequence.new{
-          ColorSequenceKeypoint.new(0, Color3.fromRGB(38, 38, 44)),
+          ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 32, 62)),
           ColorSequenceKeypoint.new(0.5, Custom.ColorRGB),
-          ColorSequenceKeypoint.new(1, Color3.fromRGB(38, 38, 44))
+          ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 32, 62))
         }
       }, SectionDecideFrame)
   
@@ -2691,7 +2926,7 @@ function Speed_Library:CreateWindow(Config)
         local ParagraphTitle = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamBold,
           Text = Title,
-          TextColor3 = Color3.fromRGB(231, 231, 231),
+          TextColor3 = Color3.fromRGB(232, 242, 255),
           TextSize = 13,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
@@ -2707,9 +2942,9 @@ function Speed_Library:CreateWindow(Config)
         local ParagraphContent = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamSemibold,
           Text = Content,
-          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextColor3 = Color3.fromRGB(188, 208, 240),
           TextSize = 12,
-          TextTransparency = 0.45,
+          TextTransparency = 0.25,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
@@ -2752,8 +2987,8 @@ function Speed_Library:CreateWindow(Config)
         local Sep_Funcs = {}
 
         local Seperator = Custom:Create("Frame", {
-          BackgroundColor3 = Color3.fromRGB(34, 34, 40),
-          BackgroundTransparency = 0.12,
+          BackgroundColor3 = Color3.fromRGB(17, 29, 54),
+          BackgroundTransparency = 0.10,
           BorderColor3 = Color3.fromRGB(30, 30, 30),
           BorderSizePixel = 0,
           LayoutOrder = ItemCount,
@@ -2764,7 +2999,7 @@ function Speed_Library:CreateWindow(Config)
         local SeperatorTitle = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamBold,
           Text = Title,
-          TextColor3 = Color3.fromRGB(235, 235, 240),
+          TextColor3 = Color3.fromRGB(234, 244, 255),
           TextStrokeColor3 = Color3.fromRGB(0, 0, 0),
           TextStrokeTransparency = 0.85,
           TextSize = 13,
@@ -2783,16 +3018,16 @@ function Speed_Library:CreateWindow(Config)
         }, Seperator)
 
         Custom:Create("UIStroke", {
-          Color = Color3.fromRGB(255, 255, 255),
+          Color = Color3.fromRGB(88, 152, 255),
           Thickness = 1,
-          Transparency = 0.88,
+          Transparency = 0.76,
           ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
         }, Seperator)
         
         local Gradient = Custom:Create("UIGradient", {
           Color = ColorSequence.new{
             ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(210, 210, 220))
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(190, 215, 255))
           },
           Rotation = 90,
         }, Seperator)
@@ -2811,8 +3046,8 @@ function Speed_Library:CreateWindow(Config)
         local LineFuncs = {}
     
         local Line = Custom:Create("Frame", {
-          BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-          BackgroundTransparency = 0.90,
+          BackgroundColor3 = Color3.fromRGB(85, 148, 255),
+          BackgroundTransparency = 0.78,
           BorderSizePixel = 0,
           LayoutOrder = ItemCount,
           Size = UDim2.new(1, 0, 0, 2),
@@ -2823,8 +3058,9 @@ function Speed_Library:CreateWindow(Config)
     
         Custom:Create("UIGradient", {
           Color = ColorSequence.new{
-            ColorSequenceKeypoint.new(0, Color3.fromRGB(80, 80, 80)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(80, 80, 80))
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(20, 38, 74)),
+            ColorSequenceKeypoint.new(0.5, Color3.fromRGB(110, 172, 255)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 38, 74))
           },
           Rotation = 0,
         }, Line)
@@ -2852,7 +3088,7 @@ function Speed_Library:CreateWindow(Config)
 					Name = "ButtonTitle",
 					Font = Enum.Font.GothamBold,
 					Text = Title,
-					TextColor3 = Color3.fromRGB(231, 231, 231),
+					TextColor3 = Color3.fromRGB(232, 242, 255),
 					TextSize = 13,
 					TextWrapped = true,
 					TextXAlignment = Enum.TextXAlignment.Left,
@@ -2868,9 +3104,9 @@ function Speed_Library:CreateWindow(Config)
 					Name = "ButtonContent",
 					Font = Enum.Font.GothamSemibold,
 					Text = Content,
-					TextColor3 = Color3.fromRGB(255, 255, 255),
+					TextColor3 = Color3.fromRGB(182, 202, 236),
 					TextSize = 12,
-					TextTransparency = 0.6,
+					TextTransparency = 0.35,
 					TextXAlignment = Enum.TextXAlignment.Left,
 					TextYAlignment = Enum.TextYAlignment.Bottom,
 					BackgroundColor3 = Color3.fromRGB(18, 18, 18),
@@ -2913,6 +3149,7 @@ function Speed_Library:CreateWindow(Config)
         Custom:Create("ImageLabel", {
           Name = "FeatureImg",
           Image = Icon,
+          ImageColor3 = Color3.fromRGB(158, 192, 245),
           AnchorPoint = Vector2.new(0.5, 0.5),
           BackgroundColor3 = Color3.fromRGB(18, 18, 18),
           BackgroundTransparency = 0.999,
@@ -2921,7 +3158,7 @@ function Speed_Library:CreateWindow(Config)
           Size = UDim2.new(1, 0, 1, 0)
         }, FeatureFrame1)
 
-        Custom:BindHoverHighlight(ButtonButton, Button, buttonStroke, 0.14, 0.08, 0.92, 0.82)
+        Custom:BindHoverHighlight(ButtonButton, Button, buttonStroke, 0.12, 0.05, 0.86, 0.72)
 
         ButtonButton.Activated:Connect(function()
 					CircleClick(ButtonButton, Player:GetMouse().X, Player:GetMouse().Y)
@@ -2955,7 +3192,7 @@ function Speed_Library:CreateWindow(Config)
 					Text = Title,
 					TextSize = 13,
 					TextWrapped = true,
-					TextColor3 = Color3.fromRGB(231, 231, 231),
+					TextColor3 = Color3.fromRGB(228, 238, 255),
 					TextXAlignment = Enum.TextXAlignment.Left,
 					TextYAlignment = Enum.TextYAlignment.Top,
 					BackgroundColor3 = Color3.fromRGB(18, 18, 18),
@@ -2970,8 +3207,8 @@ function Speed_Library:CreateWindow(Config)
 					Font = Enum.Font.GothamSemibold,
 					Text = Content,
 					TextSize = 12,
-					TextColor3 = Color3.fromRGB(255, 255, 255),
-					TextTransparency = 0.6,
+					TextColor3 = Color3.fromRGB(182, 202, 236),
+					TextTransparency = 0.35,
 					TextXAlignment = Enum.TextXAlignment.Left,
 					TextYAlignment = Enum.TextYAlignment.Bottom,
 					BackgroundColor3 = Color3.fromRGB(18, 18, 18),
@@ -3005,8 +3242,8 @@ function Speed_Library:CreateWindow(Config)
 				local FeatureFrame2 = Custom:Create("Frame", {
 					Name = "FeatureFrame2",
 					AnchorPoint = Vector2.new(1, 0.5),
-					BackgroundColor3 = Color3.fromRGB(18, 18, 18),
-					BackgroundTransparency = 0.92,
+					BackgroundColor3 = Color3.fromRGB(110, 162, 245),
+					BackgroundTransparency = 0.88,
 					BorderSizePixel = 0,
 					Position = UDim2.new(1, -12, 0.5, 0),
 					Size = UDim2.new(0, 32, 0, 16)
@@ -3017,15 +3254,15 @@ function Speed_Library:CreateWindow(Config)
         }, FeatureFrame2)
       
         local UIStroke8 = Custom:Create("UIStroke", {
-          Color = Color3.fromRGB(255, 255, 255),
+          Color = Color3.fromRGB(110, 162, 245),
           Thickness = 1.2,
-          Transparency = 0.85
+          Transparency = 0.76
         }, FeatureFrame2)
 
         local ToggleCircle = Custom:Create("Frame", {
 					Name = "ToggleCircle",
 					AnchorPoint = Vector2.new(0, 0.5),
-					BackgroundColor3 = Color3.fromRGB(230, 230, 230),
+					BackgroundColor3 = Color3.fromRGB(190, 212, 245),
 					BorderSizePixel = 0,
 					Size = UDim2.new(0, 12, 0, 12),
 					Position = UDim2.new(0, 2, 0.5, 0)
@@ -3035,16 +3272,16 @@ function Speed_Library:CreateWindow(Config)
           CornerRadius = UDim.new(1, 0)
         }, ToggleCircle)
 
-        Custom:BindHoverHighlight(ToggleButton, Toggle, toggleStroke, 0.14, 0.08, 0.92, 0.82)
+        Custom:BindHoverHighlight(ToggleButton, Toggle, toggleStroke, 0.12, 0.05, 0.86, 0.72)
 
         local function ToggleAnimation(isOn)          
-          local TitleColor = isOn and Custom.ColorRGB or Color3.fromRGB(230, 230, 230)
+          local TitleColor = isOn and Color3.fromRGB(145, 198, 255) or Color3.fromRGB(228, 238, 255)
           local CirclePosition = isOn and UDim2.new(0, 18, 0.5, 0) or UDim2.new(0, 2, 0.5, 0)
-          local StrokeColor = isOn and Custom.ColorRGB or Color3.fromRGB(255, 255, 255)
-          local StrokeTransparency = isOn and 0 or 0.85
-          local FrameColor = isOn and Custom.ColorRGB or Color3.fromRGB(255, 255, 255)
-          local FrameTransparency = isOn and 0 or 0.92
-          local CircleColor = isOn and Color3.fromRGB(18, 18, 18) or Color3.fromRGB(230, 230, 230)
+          local StrokeColor = isOn and Custom.ColorRGB or Color3.fromRGB(110, 162, 245)
+          local StrokeTransparency = isOn and 0 or 0.76
+          local FrameColor = isOn and Custom.ColorRGB or Color3.fromRGB(110, 162, 245)
+          local FrameTransparency = isOn and 0 or 0.88
+          local CircleColor = isOn and Color3.fromRGB(242, 248, 255) or Color3.fromRGB(190, 212, 245)
 
           local tweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
       
@@ -3096,7 +3333,7 @@ function Speed_Library:CreateWindow(Config)
         local SliderTitle = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamBold,
           Text = Title,
-          TextColor3 = Color3.fromRGB(231, 231, 231),
+          TextColor3 = Color3.fromRGB(232, 242, 255),
           TextSize = 13,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
@@ -3113,9 +3350,9 @@ function Speed_Library:CreateWindow(Config)
         local SliderContent = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamSemibold,
           Text = Content,
-          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextColor3 = Color3.fromRGB(182, 202, 236),
           TextSize = 12,
-          TextTransparency = 0.6,
+          TextTransparency = 0.35,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
@@ -3142,8 +3379,8 @@ function Speed_Library:CreateWindow(Config)
 
         local SliderInput = Custom:Create("Frame", {
           AnchorPoint = Vector2.new(1, 0.5),
-          BackgroundColor3 = Color3.fromRGB(16, 16, 18),
-          BackgroundTransparency = 0.1,
+          BackgroundColor3 = Color3.fromRGB(8, 14, 27),
+          BackgroundTransparency = 0.08,
           BorderSizePixel = 0,
           Position = UDim2.new(1, -10, 0.5, 0),
           Size = UDim2.new(0, 48, 0, 22),
@@ -3155,15 +3392,15 @@ function Speed_Library:CreateWindow(Config)
         }, SliderInput)
 
         local InputStroke = Custom:Create("UIStroke", {
-          Color = Color3.fromRGB(255, 255, 255),
+          Color = Color3.fromRGB(92, 152, 255),
           Thickness = 1,
-          Transparency = 0.82,
+          Transparency = 0.76,
         }, SliderInput)
 
         local TextBox = Custom:Create("TextBox", {
           Font = Enum.Font.GothamBold,
           Text = tostring(Default),
-          TextColor3 = Color3.fromRGB(242, 242, 246),
+          TextColor3 = Color3.fromRGB(236, 244, 255),
           TextSize = 13,
           TextXAlignment = Enum.TextXAlignment.Center,
           ClearTextOnFocus = false,
@@ -3185,8 +3422,8 @@ function Speed_Library:CreateWindow(Config)
 
         local SliderFrame = Custom:Create("Frame", {
           AnchorPoint = Vector2.new(0.5, 0.5),
-          BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-          BackgroundTransparency = 0.84,
+          BackgroundColor3 = Color3.fromRGB(108, 164, 255),
+          BackgroundTransparency = 0.82,
           BorderSizePixel = 0,
           Position = UDim2.new(0.5, 0, 0.5, 0),
           Size = UDim2.new(1, -16, 0, 5),
@@ -3198,9 +3435,9 @@ function Speed_Library:CreateWindow(Config)
         }, SliderFrame)
 
         local TrackStroke = Custom:Create("UIStroke", {
-          Color = Color3.fromRGB(255, 255, 255),
+          Color = Color3.fromRGB(108, 164, 255),
           Thickness = 1,
-          Transparency = 0.9,
+          Transparency = 0.86,
         }, SliderFrame)
 
         local SliderDraggable = Custom:Create("Frame", {
@@ -3218,7 +3455,7 @@ function Speed_Library:CreateWindow(Config)
 
         local SliderCircle = Custom:Create("Frame", {
           AnchorPoint = Vector2.new(0.5, 0.5),
-          BackgroundColor3 = Custom.ColorRGB,
+          BackgroundColor3 = Color3.fromRGB(240, 247, 255),
           BorderSizePixel = 0,
           Position = UDim2.new(0, 0, 0.5, 0),
           Size = UDim2.new(0, 12, 0, 12),
@@ -3231,7 +3468,7 @@ function Speed_Library:CreateWindow(Config)
         }, SliderCircle)
 
         Custom:Create("UIStroke", {
-          Color = Color3.fromRGB(24, 24, 28),
+          Color = Color3.fromRGB(14, 28, 56),
           Thickness = 2,
           Transparency = 0.1,
         }, SliderCircle)
@@ -3282,15 +3519,15 @@ function Speed_Library:CreateWindow(Config)
         local HoverInfo = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
         SliderHit.MouseEnter:Connect(function()
           TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 14, 0, 14) }):Play()
-          TweenService:Create(SliderFrame, HoverInfo, { BackgroundTransparency = 0.74 }):Play()
-          TweenService:Create(TrackStroke, HoverInfo, { Transparency = 0.8 }):Play()
+          TweenService:Create(SliderFrame, HoverInfo, { BackgroundTransparency = 0.72 }):Play()
+          TweenService:Create(TrackStroke, HoverInfo, { Transparency = 0.76 }):Play()
         end)
 
         SliderHit.MouseLeave:Connect(function()
           if not Dragging then
             TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 12, 0, 12) }):Play()
-            TweenService:Create(SliderFrame, HoverInfo, { BackgroundTransparency = 0.84 }):Play()
-            TweenService:Create(TrackStroke, HoverInfo, { Transparency = 0.9 }):Play()
+            TweenService:Create(SliderFrame, HoverInfo, { BackgroundTransparency = 0.82 }):Play()
+            TweenService:Create(TrackStroke, HoverInfo, { Transparency = 0.86 }):Play()
           end
         end)
 
@@ -3299,7 +3536,7 @@ function Speed_Library:CreateWindow(Config)
             Dragging = true
             UpdateFromInputX(Input.Position.X)
             TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 14, 0, 14) }):Play()
-            TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.35 }):Play()
+            TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.32 }):Play()
           end
         end)
 
@@ -3307,9 +3544,9 @@ function Speed_Library:CreateWindow(Config)
           if Dragging and (Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch) then
             Dragging = false
             TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 12, 0, 12) }):Play()
-            TweenService:Create(SliderFrame, HoverInfo, { BackgroundTransparency = 0.84 }):Play()
-            TweenService:Create(TrackStroke, HoverInfo, { Transparency = 0.9 }):Play()
-            TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.82 }):Play()
+            TweenService:Create(SliderFrame, HoverInfo, { BackgroundTransparency = 0.82 }):Play()
+            TweenService:Create(TrackStroke, HoverInfo, { Transparency = 0.86 }):Play()
+            TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.76 }):Play()
             Callback(Funcs_Slider.Value)
           end
         end)
@@ -3340,11 +3577,11 @@ function Speed_Library:CreateWindow(Config)
         end)
 
         TextBox.Focused:Connect(function()
-          TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.35 }):Play()
+          TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.32 }):Play()
         end)
 
         TextBox.FocusLost:Connect(function()
-          TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.82 }):Play()
+          TweenService:Create(InputStroke, HoverInfo, { Transparency = 0.76 }):Play()
           local Parsed = tonumber(TextBox.Text)
           if Parsed then
             Funcs_Slider:Set(Parsed)
@@ -3377,7 +3614,7 @@ function Speed_Library:CreateWindow(Config)
         local InputTitle = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamBold,
           Text = Title,
-          TextColor3 = Color3.fromRGB(230, 230, 230),
+          TextColor3 = Color3.fromRGB(232, 242, 255),
           TextSize = 13,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
@@ -3394,9 +3631,9 @@ function Speed_Library:CreateWindow(Config)
         local InputContent = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamSemibold,
           Text = Content,
-          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextColor3 = Color3.fromRGB(182, 202, 236),
           TextSize = 12,
-          TextTransparency = 0.6,
+          TextTransparency = 0.35,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Bottom,
@@ -3430,10 +3667,10 @@ function Speed_Library:CreateWindow(Config)
         local InputTextBox = Custom:Create("TextBox", {
           CursorPosition = -1,
           Font = Enum.Font.GothamSemibold,
-          PlaceholderColor3 = Color3.fromRGB(130, 130, 140),
+          PlaceholderColor3 = Color3.fromRGB(115, 138, 178),
           PlaceholderText = "Write your input there",
           Text = "",
-          TextColor3 = Color3.fromRGB(242, 242, 246),
+          TextColor3 = Color3.fromRGB(238, 246, 255),
           TextSize = 12,
           TextXAlignment = Enum.TextXAlignment.Left,
           AnchorPoint = Vector2.new(0, 0.5),
@@ -3447,7 +3684,7 @@ function Speed_Library:CreateWindow(Config)
         }, InputFrame)
 
         InputTextBox.Focused:Connect(function()
-          TweenService:Create(inputPillStroke, TweenInfo.new(0.14), { Transparency = 0.45 }):Play()
+          TweenService:Create(inputPillStroke, TweenInfo.new(0.14), { Transparency = 0.32 }):Play()
         end)
 
         function Funcs_Input:Set(Value)
@@ -3457,7 +3694,7 @@ function Speed_Library:CreateWindow(Config)
 				end
 
 				InputTextBox.FocusLost:Connect(function()
-					TweenService:Create(inputPillStroke, TweenInfo.new(0.14), { Transparency = 0.82 }):Play()
+					TweenService:Create(inputPillStroke, TweenInfo.new(0.14), { Transparency = 0.76 }):Play()
 					Funcs_Input:Set(InputTextBox.Text)
 				end)
 
@@ -3501,7 +3738,7 @@ function Speed_Library:CreateWindow(Config)
         local DropdownTitle = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamBold,
           Text = Title,
-          TextColor3 = Color3.fromRGB(230, 230, 230),
+          TextColor3 = Color3.fromRGB(232, 242, 255),
           TextSize = 13,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
@@ -3519,9 +3756,9 @@ function Speed_Library:CreateWindow(Config)
         local DropdownContent = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamSemibold,
           Text = Content,
-          TextColor3 = Color3.fromRGB(255, 255, 255),
+          TextColor3 = Color3.fromRGB(182, 202, 236),
           TextSize = 12,
-          TextTransparency = 0.6,
+          TextTransparency = 0.35,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Bottom,
@@ -3556,15 +3793,15 @@ function Speed_Library:CreateWindow(Config)
         }, Dropdown)
 
         local dropdownPillStroke = Custom:ApplyPillStyle(SelectOptionsFrame, 6)
-        Custom:BindHoverHighlight(DropdownButton, Dropdown, dropdownCardStroke, 0.14, 0.08, 0.92, 0.82)
+        Custom:BindHoverHighlight(DropdownButton, Dropdown, dropdownCardStroke, 0.12, 0.05, 0.86, 0.72)
 
         DropdownButton.Activated:Connect(function()
           if not MoreBlur.Visible then
             if activeDropdownStroke and activeDropdownStroke ~= dropdownPillStroke then
-              TweenService:Create(activeDropdownStroke, TweenInfo.new(0.14), { Transparency = 0.82 }):Play()
+              TweenService:Create(activeDropdownStroke, TweenInfo.new(0.14), { Transparency = 0.76 }):Play()
             end
             activeDropdownStroke = dropdownPillStroke
-            TweenService:Create(dropdownPillStroke, TweenInfo.new(0.16), { Transparency = 0.45 }):Play()
+            TweenService:Create(dropdownPillStroke, TweenInfo.new(0.16), { Transparency = 0.32 }):Play()
 
             MoreBlur.Visible = true
 
@@ -3581,7 +3818,7 @@ function Speed_Library:CreateWindow(Config)
         local OptionSelecting = Custom:Create("TextLabel", {
           Font = Enum.Font.GothamSemibold,
           Text = "",
-          TextColor3 = Color3.fromRGB(235, 235, 242),
+          TextColor3 = Color3.fromRGB(228, 240, 255),
           TextSize = 12,
           TextTransparency = 0.48,
           TextWrapped = true,
@@ -3609,7 +3846,7 @@ function Speed_Library:CreateWindow(Config)
 
         local OptionImg = Custom:Create("ImageLabel", {
           Image = "rbxassetid://90200523188815",
-          ImageColor3 = Color3.fromRGB(205, 205, 215),
+          ImageColor3 = Color3.fromRGB(152, 186, 242),
           AnchorPoint = Vector2.new(1, 0.5),
           BackgroundColor3 = Color3.fromRGB(18, 18, 18),
           BackgroundTransparency = 0.999,
@@ -3622,7 +3859,7 @@ function Speed_Library:CreateWindow(Config)
 
         local ScrollSelect = Custom:Create("ScrollingFrame", {
           CanvasSize = UDim2.new(0, 0, 0, 0),
-          ScrollBarImageColor3 = Color3.fromRGB(220, 220, 225),
+          ScrollBarImageColor3 = Color3.fromRGB(92, 156, 255),
           ScrollBarImageTransparency = 0.35,
           ScrollBarThickness = 2,
           VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
@@ -3662,9 +3899,9 @@ function Speed_Library:CreateWindow(Config)
         local SearchBar = Custom:Create("TextBox", {
           Font = Enum.Font.GothamSemibold,
           PlaceholderText = "Search...",
-          PlaceholderColor3 = Color3.fromRGB(130, 130, 140),
+          PlaceholderColor3 = Color3.fromRGB(115, 138, 178),
           Text = "",
-          TextColor3 = Color3.fromRGB(242, 242, 246),
+          TextColor3 = Color3.fromRGB(238, 246, 255),
           TextSize = 12,
           TextXAlignment = Enum.TextXAlignment.Left,
           LayoutOrder = -1,
@@ -3673,17 +3910,17 @@ function Speed_Library:CreateWindow(Config)
         }, ScrollSelect)
 
         local searchPillStroke = Custom:ApplyPillStyle(SearchBar, 5)
-        SearchBar.BackgroundColor3 = Color3.fromRGB(14, 14, 17)
+        SearchBar.BackgroundColor3 = Color3.fromRGB(6, 11, 22)
         SearchBar.BackgroundTransparency = 0
         Custom:Create("UIPadding", {
           PaddingLeft = UDim.new(0, 10),
           PaddingRight = UDim.new(0, 8),
         }, SearchBar)
         SearchBar.Focused:Connect(function()
-          TweenService:Create(searchPillStroke, TweenInfo.new(0.14), { Transparency = 0.45 }):Play()
+          TweenService:Create(searchPillStroke, TweenInfo.new(0.14), { Transparency = 0.32 }):Play()
         end)
         SearchBar.FocusLost:Connect(function()
-          TweenService:Create(searchPillStroke, TweenInfo.new(0.14), { Transparency = 0.82 }):Play()
+          TweenService:Create(searchPillStroke, TweenInfo.new(0.14), { Transparency = 0.76 }):Play()
         end)
 
         SearchBar:GetPropertyChangedSignal("Text"):Connect(function()
@@ -3731,9 +3968,9 @@ function Speed_Library:CreateWindow(Config)
               local tweenInfoInOut = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
 
               local Size = isTextFound and UDim2.new(0, 2, 0, 14) or UDim2.new(0, 0, 0, 0)
-              local BackgroundTransparency = isTextFound and 0.90 or 0.999
+              local BackgroundTransparency = isTextFound and 0.84 or 0.999
               local Transparency = isTextFound and 0 or 0.999
-              local TextColor = isTextFound and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(205, 205, 214)
+              local TextColor = isTextFound and Color3.fromRGB(242, 248, 255) or Color3.fromRGB(175, 196, 232)
           
               TweenService:Create(Drop.ChooseFrame, tweenInfoInOut, {Size = Size}):Play()
               TweenService:Create(Drop.ChooseFrame.UIStroke, tweenInfoInOut, {Transparency = Transparency}):Play()
@@ -3753,7 +3990,7 @@ function Speed_Library:CreateWindow(Config)
           OptionName = OptionName or "Option"
   
           local Option = Custom:Create("Frame", {
-            BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+            BackgroundColor3 = Color3.fromRGB(78, 148, 255),
             BackgroundTransparency = 0.999,
             BorderColor3 = Color3.fromRGB(30, 30, 30),
             BorderSizePixel = 0,
@@ -3785,7 +4022,7 @@ function Speed_Library:CreateWindow(Config)
             Text = OptionName,
             TextSize = 13,
             TextWrapped = true,
-            TextColor3 = Color3.fromRGB(205, 205, 214),
+            TextColor3 = Color3.fromRGB(175, 196, 232),
             TextXAlignment = Enum.TextXAlignment.Left,
             TextYAlignment = Enum.TextYAlignment.Center,
             BackgroundColor3 = Color3.fromRGB(18, 18, 18),
@@ -3799,14 +4036,14 @@ function Speed_Library:CreateWindow(Config)
 
           OptionButton.MouseEnter:Connect(function()
             if not table.find(Funcs_Dropdown.Value, OptionName) then
-              TweenService:Create(Option, TweenInfo.new(0.14), { BackgroundTransparency = 0.955 }):Play()
-              TweenService:Create(OptionText, TweenInfo.new(0.14), { TextColor3 = Color3.fromRGB(238, 238, 244) }):Play()
+              TweenService:Create(Option, TweenInfo.new(0.14), { BackgroundTransparency = 0.91 }):Play()
+              TweenService:Create(OptionText, TweenInfo.new(0.14), { TextColor3 = Color3.fromRGB(220, 234, 255) }):Play()
             end
           end)
           OptionButton.MouseLeave:Connect(function()
             if not table.find(Funcs_Dropdown.Value, OptionName) then
               TweenService:Create(Option, TweenInfo.new(0.14), { BackgroundTransparency = 0.999 }):Play()
-              TweenService:Create(OptionText, TweenInfo.new(0.14), { TextColor3 = Color3.fromRGB(205, 205, 214) }):Play()
+              TweenService:Create(OptionText, TweenInfo.new(0.14), { TextColor3 = Color3.fromRGB(175, 196, 232) }):Play()
             end
           end)
 
