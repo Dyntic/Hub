@@ -6,6 +6,19 @@ local UserInputService = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
 local TextService = game:GetService("TextService")
 
+local function ResolveFont(name, fallback)
+  local ok, font = pcall(function()
+    return Enum.Font[name]
+  end)
+  return (ok and font) or fallback
+end
+
+local Fonts = {
+  Bold = ResolveFont("BuilderSansBold", Enum.Font.SourceSansBold),
+  Medium = ResolveFont("BuilderSansMedium", Enum.Font.SourceSansSemibold),
+  Regular = ResolveFont("BuilderSans", Enum.Font.SourceSans),
+}
+
 local function GetSafeGuiParent()
   if RunService:IsStudio() then
     return Player:WaitForChild("PlayerGui")
@@ -77,15 +90,16 @@ local function ResizeCardItem(itemFrame, titleLabel, contentLabel, opts)
   end
 
   local titleText = titleLabel.Text or ""
-  local titleH = 13
+  local minTitleH = math.max(14, titleLabel.TextSize or 14)
+  local titleH = minTitleH
   if titleText ~= "" then
     if rawX > 10 then
       local bounds = MeasureTextSize(titleText, titleLabel.TextSize, titleLabel.Font, rawX)
       if bounds then
-        titleH = math.max(13, bounds.Y)
+        titleH = math.max(minTitleH, bounds.Y)
       end
     else
-      titleH = math.max(13, 13 * CountExplicitLines(titleText))
+      titleH = math.max(minTitleH, minTitleH * CountExplicitLines(titleText))
     end
   end
 
@@ -112,8 +126,8 @@ local function ResizeCardItem(itemFrame, titleLabel, contentLabel, opts)
     frameH = math.max(minFrameH, contentY + contentH + 10, extraHeight)
   end
 
-  local centerEmpty = (opts.centerTitleWhenEmpty and contentText == "" and titleH <= 13)
-  local titlePos = centerEmpty and UDim2.new(0, 10, 0.5, -7) or UDim2.new(0, 10, 0, 10)
+  local centerEmpty = (opts.centerTitleWhenEmpty and contentText == "" and titleH <= (minTitleH + 2))
+  local titlePos = centerEmpty and UDim2.new(0, 10, 0.5, -math.floor(titleH / 2)) or UDim2.new(0, 10, 0, 10)
   local titleSize = UDim2.new(1, widthOffset, 0, titleH)
   local contentPos = UDim2.new(0, 10, 0, contentY)
   local contentSize = UDim2.new(1, widthOffset, 0, contentH)
@@ -1573,10 +1587,10 @@ function Speed_Library:SetNotification(Config)
   })
 
   local TextLabel = Custom:Create("TextLabel", {
-    Font = Enum.Font.GothamBold,
+    Font = Fonts.Bold,
     Text = Title,
     TextColor3 = Theme.TextPrimary,
-    TextSize = 14,
+    TextSize = 15,
     TextXAlignment = Enum.TextXAlignment.Left,
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
@@ -1587,17 +1601,17 @@ function Speed_Library:SetNotification(Config)
 
   local titleWidth = TextLabel.TextBounds.X
   local okNotifBounds, notifBounds = pcall(function()
-    return TextService:GetTextSize(Title, 14, Enum.Font.GothamBold, Vector2.new(260, 34))
+    return TextService:GetTextSize(Title, 15, Fonts.Bold, Vector2.new(260, 34))
   end)
   if okNotifBounds and notifBounds then
     titleWidth = notifBounds.X
   end
 
   Custom:Create("TextLabel", {
-    Font = Enum.Font.GothamBold,
+    Font = Fonts.Bold,
     Text = Description,
     TextColor3 = Theme.Accent,
-    TextSize = 13,
+    TextSize = 14,
     TextXAlignment = Enum.TextXAlignment.Left,
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
@@ -1637,8 +1651,8 @@ function Speed_Library:SetNotification(Config)
   end)
 
   local TextLabel2 = Custom:Create("TextLabel", {
-    Font = Enum.Font.GothamMedium,
-    TextSize = 12,
+    Font = Fonts.Medium,
+    TextSize = 13,
     Text = Content,
     TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Top,
@@ -1843,10 +1857,10 @@ function Speed_Library:CreateWindow(Config)
   end
 
   local TextLabel = Custom:Create("TextLabel", {
-    Font = Enum.Font.GothamBold,
+    Font = Fonts.Bold,
     Text = Title,
     TextColor3 = Theme.TextPrimary,
-    TextSize = 13,
+    TextSize = 14,
     TextWrapped = false,
     TextTruncate = Enum.TextTruncate.AtEnd,
     TextXAlignment = Enum.TextXAlignment.Left,
@@ -1858,17 +1872,17 @@ function Speed_Library:CreateWindow(Config)
 
   local titleTextWidth = TextLabel.TextBounds.X
   local okBounds, titleBounds = pcall(function()
-    return TextService:GetTextSize(Title, 13, Enum.Font.GothamBold, Vector2.new(2000, 40))
+    return TextService:GetTextSize(Title, 14, Fonts.Bold, Vector2.new(2000, 40))
   end)
   if okBounds and titleBounds then
     titleTextWidth = titleBounds.X
   end
 
   Custom:Create("TextLabel", {
-    Font = Enum.Font.GothamMedium,
+    Font = Fonts.Medium,
     Text = Description,
     TextColor3 = Theme.TextSecondary,
-    TextSize = 12,
+    TextSize = 13,
     TextWrapped = false,
     TextTruncate = Enum.TextTruncate.AtEnd,
     TextXAlignment = Enum.TextXAlignment.Left,
@@ -1975,10 +1989,10 @@ function Speed_Library:CreateWindow(Config)
   }, Main)
 
   local NameTab = Custom:Create("TextLabel", {
-    Font = Enum.Font.GothamBold,
+    Font = Fonts.Bold,
     Text = "",
     TextColor3 = Theme.TextPrimary,
-    TextSize = 18,
+    TextSize = 19,
     TextTruncate = Enum.TextTruncate.AtEnd,
     TextXAlignment = Enum.TextXAlignment.Left,
     BackgroundTransparency = 1,
@@ -2010,17 +2024,6 @@ function Speed_Library:CreateWindow(Config)
     Name = "LayersFolder"
   }, LayersReal)
 
-  local LayersPageLayout = Custom:Create("UIPageLayout", {
-    SortOrder = Enum.SortOrder.LayoutOrder,
-    Name = "LayersPageLayout",
-    TweenTime = 0.25,
-    EasingDirection = Enum.EasingDirection.Out,
-    EasingStyle = Enum.EasingStyle.Quad,
-    ScrollWheelInputEnabled = false,
-    TouchInputEnabled = false,
-    GamepadInputEnabled = false
-  }, LayersFolder)
-
   local ScrollTab = Custom:Create("ScrollingFrame", {
     CanvasSize = UDim2.new(0, 0, 0, 0),
     ScrollBarImageColor3 = Theme.BorderHover,
@@ -2043,6 +2046,89 @@ function Speed_Library:CreateWindow(Config)
   local TabHeight = 33
   local CountTab = 0
   local CountDropdown = 0
+  local activeTabOrder = 0
+  local tabEntries = {}
+  local activeChooseTween = nil
+  local activeChooseFrame = nil
+  local closeDropdownRef = nil
+
+  local function cancelTweens(list)
+    if type(list) ~= "table" then
+      return
+    end
+    for _, tw in ipairs(list) do
+      if tw then
+        pcall(function()
+          tw:Cancel()
+        end)
+      end
+    end
+    table.clear(list)
+  end
+
+  local function selectTab(targetOrder, instant)
+    local target = tabEntries[targetOrder]
+    if not target then
+      return
+    end
+
+    activeTabOrder = targetOrder
+    NameTab.Text = target.name
+
+    for order, entry in pairs(tabEntries) do
+      local isSelected = (order == targetOrder)
+      entry.page.Position = UDim2.new(0, 0, 0, 0)
+      entry.page.Visible = isSelected
+
+      cancelTweens(entry.tweens)
+      local targetBg = isSelected and Theme.TabActiveBg or Theme.TabHoverBg
+      local targetBgT = isSelected and 0.08 or 1
+      local targetTextColor = isSelected and Theme.TextBright or Theme.TextTabIdle
+      local targetIconColor = isSelected and Theme.AccentSoft or Theme.TextTabIdle
+
+      if instant then
+        entry.tab.BackgroundColor3 = targetBg
+        entry.tab.BackgroundTransparency = targetBgT
+        entry.nameLabel.TextColor3 = targetTextColor
+        entry.iconLabel.ImageColor3 = targetIconColor
+      else
+        local tabInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        local t1 = TweenService:Create(entry.tab, tabInfo, { BackgroundColor3 = targetBg, BackgroundTransparency = targetBgT })
+        local t2 = TweenService:Create(entry.nameLabel, tabInfo, { TextColor3 = targetTextColor })
+        local t3 = TweenService:Create(entry.iconLabel, tabInfo, { ImageColor3 = targetIconColor })
+        entry.tweens = { t1, t2, t3 }
+        t1:Play()
+        t2:Play()
+        t3:Play()
+      end
+    end
+
+    if activeChooseFrame then
+      if activeChooseTween then
+        pcall(function()
+          activeChooseTween:Cancel()
+        end)
+        activeChooseTween = nil
+      end
+      local chooseH = math.min(14, math.max(10, math.floor(TabHeight * 0.42)))
+      local chooseOffsetY = math.floor((TabHeight - chooseH) / 2)
+      local targetPos = UDim2.new(0, 2, 0, chooseOffsetY + (TabHeight + 3) * targetOrder)
+      local targetSize = UDim2.new(0, 3, 0, chooseH)
+
+      if instant then
+        activeChooseFrame.Position = targetPos
+        activeChooseFrame.Size = targetSize
+      else
+        local tw = TweenService:Create(
+          activeChooseFrame,
+          TweenInfo.new(0.20, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+          { Position = targetPos, Size = targetSize }
+        )
+        activeChooseTween = tw
+        tw:Play()
+      end
+    end
+  end
 
   local function UpdateSize()
     local totalHeight = 0
@@ -2076,30 +2162,24 @@ function Speed_Library:CreateWindow(Config)
       TabHeight = math.max(22, math.floor((available - (CountTab - 1) * 3) / CountTab))
     end
 
-    local activeOrder = 0
-    if LayersPageLayout and LayersPageLayout.CurrentPage then
-      activeOrder = tonumber(LayersPageLayout.CurrentPage.LayoutOrder) or 0
-    end
-
     local chooseH = math.min(14, math.max(10, math.floor(TabHeight * 0.42)))
     local chooseOffsetY = math.floor((TabHeight - chooseH) / 2)
 
     for _, child in pairs(ScrollTab:GetChildren()) do
       if child.Name == "Tab" then
         child.Size = UDim2.new(1, 0, 0, TabHeight)
-
-        local chooseFrame = nil
-        for _, sub in pairs(child:GetChildren()) do
-          if sub.Name == "ChooseFrame" then
-            chooseFrame = sub
-            break
-          end
-        end
-        if chooseFrame then
-          chooseFrame.Position = UDim2.new(0, 2, 0, chooseOffsetY + (TabHeight + 3) * activeOrder)
-          chooseFrame.Size = UDim2.new(0, 3, 0, chooseH)
-        end
       end
+    end
+
+    if activeChooseFrame then
+      if activeChooseTween then
+        pcall(function()
+          activeChooseTween:Cancel()
+        end)
+        activeChooseTween = nil
+      end
+      activeChooseFrame.Position = UDim2.new(0, 2, 0, chooseOffsetY + (TabHeight + 3) * activeTabOrder)
+      activeChooseFrame.Size = UDim2.new(0, 3, 0, chooseH)
     end
 
     UpdateSize()
@@ -2167,7 +2247,7 @@ function Speed_Library:CreateWindow(Config)
 
   local function captureScrollState(scrollFrame, entry)
     local currentScale = MainScale and MainScale.Scale or targetWindowScale
-    if not isWindowOpen or isRestoringScroll or not DropShadowHolder.Visible or currentScale < (targetWindowScale * 0.98) then
+    if not scrollFrame.Visible or not isWindowOpen or isRestoringScroll or not DropShadowHolder.Visible or currentScale < (targetWindowScale * 0.98) then
       return
     end
     local pos = scrollFrame.CanvasPosition
@@ -2182,7 +2262,7 @@ function Speed_Library:CreateWindow(Config)
 
   local function snapshotAllScrollStates()
     for scrollFrame, entry in pairs(trackedScrollFrames) do
-      if scrollFrame and scrollFrame.Parent then
+      if scrollFrame and scrollFrame.Parent and scrollFrame.Visible then
         captureScrollState(scrollFrame, entry)
       end
     end
@@ -2201,7 +2281,7 @@ function Speed_Library:CreateWindow(Config)
     isRestoringScroll = true
     local currentScale = MainScale and MainScale.Scale or 1
     for scrollFrame, entry in pairs(trackedScrollFrames) do
-      if scrollFrame and scrollFrame.Parent then
+      if scrollFrame and scrollFrame.Parent and scrollFrame.Visible then
         local savedPos = entry.pos
         if savedPos.X > 0 or savedPos.Y > 0 then
           local curMax = getMaxScroll(scrollFrame)
@@ -2228,7 +2308,7 @@ function Speed_Library:CreateWindow(Config)
     local wasRestoring = isRestoringScroll
     isRestoringScroll = true
     for scrollFrame, entry in pairs(trackedScrollFrames) do
-      if scrollFrame and scrollFrame.Parent and scrollFrame.CanvasPosition ~= entry.pos then
+      if scrollFrame and scrollFrame.Parent and scrollFrame.Visible and scrollFrame.CanvasPosition ~= entry.pos then
         scrollFrame.CanvasPosition = entry.pos
       end
     end
@@ -2322,6 +2402,9 @@ function Speed_Library:CreateWindow(Config)
 
   local function closeWindow()
     if not isWindowOpen and not DropShadowHolder.Visible then return end
+    if closeDropdownRef then
+      closeDropdownRef()
+    end
     if isWindowOpen then
       snapshotAllScrollStates()
     end
@@ -2362,6 +2445,7 @@ function Speed_Library:CreateWindow(Config)
     targetWindowScale = getTargetWindowScale()
     MainScale.Scale = targetWindowScale * 0.94
     DropShadowHolder.Visible = true
+    selectTab(activeTabOrder, true)
     local tweenInfo = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     local openTween = TweenService:Create(MainScale, tweenInfo, { Scale = targetWindowScale })
     activeWindowTween = openTween
@@ -2372,6 +2456,7 @@ function Speed_Library:CreateWindow(Config)
       activeWindowTween = nil
       stopWindowAnimTracking()
       if state ~= Enum.PlaybackState.Completed then return end
+      selectTab(activeTabOrder, true)
       RecalcTabHeight()
       refreshAllScrollFrames()
       applyExactScroll()
@@ -2380,6 +2465,7 @@ function Speed_Library:CreateWindow(Config)
         postConn:Disconnect()
         if not DropShadowHolder or not DropShadowHolder.Parent then return end
         if not isWindowOpen or activeWindowTween ~= nil then return end
+        selectTab(activeTabOrder, true)
         RecalcTabHeight()
         refreshAllScrollFrames()
         applyExactScroll()
@@ -2443,10 +2529,10 @@ function Speed_Library:CreateWindow(Config)
 
   Custom:Create("TextLabel", {
     Name = "ConfirmTitle",
-    Font = Enum.Font.GothamBold,
+    Font = Fonts.Bold,
     Text = "Close Dyntic Hub?",
     TextColor3 = Theme.TextPrimary,
-    TextSize = 14,
+    TextSize = 15,
     TextXAlignment = Enum.TextXAlignment.Left,
     BackgroundTransparency = 1,
     Size = UDim2.new(1, -64, 0, 18),
@@ -2456,14 +2542,14 @@ function Speed_Library:CreateWindow(Config)
 
   Custom:Create("TextLabel", {
     Name = "ConfirmText",
-    Font = Enum.Font.GothamMedium,
+    Font = Fonts.Medium,
     Text = "Running features stop until reopened.",
     TextColor3 = Theme.TextSecondary,
-    TextSize = 11,
+    TextSize = 13,
     TextXAlignment = Enum.TextXAlignment.Left,
     TextYAlignment = Enum.TextYAlignment.Top,
     BackgroundTransparency = 1,
-    Size = UDim2.new(1, -64, 0, 28),
+    Size = UDim2.new(1, -64, 0, 30),
     Position = UDim2.new(0, 50, 0, 34),
     ZIndex = 1001,
     TextWrapped = true
@@ -2479,11 +2565,11 @@ function Speed_Library:CreateWindow(Config)
 
   local NoBtn = Custom:Create("TextButton", {
     Name = "NoBtn",
-    Font = Enum.Font.GothamBold,
+    Font = Fonts.Bold,
     Text = "Cancel",
     AutoButtonColor = false,
     TextColor3 = Theme.TextPrimary,
-    TextSize = 12,
+    TextSize = 13,
     BackgroundColor3 = Theme.SurfaceRaised,
     BorderSizePixel = 0,
     Size = UDim2.new(0.48, 0, 1, 0),
@@ -2503,11 +2589,11 @@ function Speed_Library:CreateWindow(Config)
 
   local YesBtn = Custom:Create("TextButton", {
     Name = "YesBtn",
-    Font = Enum.Font.GothamBold,
+    Font = Fonts.Bold,
     Text = "Close UI",
     AutoButtonColor = false,
     TextColor3 = Theme.TextBright,
-    TextSize = 12,
+    TextSize = 13,
     BackgroundColor3 = Theme.DangerFill,
     BorderSizePixel = 0,
     Size = UDim2.new(0.48, 0, 1, 0),
@@ -2629,6 +2715,7 @@ function Speed_Library:CreateWindow(Config)
   end
 
   ConnectButton.Activated:Connect(closeDropdown)
+  closeDropdownRef = closeDropdown
 
   trackWindowConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then
@@ -2669,41 +2756,47 @@ function Speed_Library:CreateWindow(Config)
   })
 
   local DropdownFolder = Custom:Create("Folder", {
-		Name = "DropdownFolder",
-		Parent = DropdownSelectReal
-	})
-
-  local DropPageLayout = Custom:Create("UIPageLayout", {
-    EasingDirection = Enum.EasingDirection.InOut,
-    EasingStyle = Enum.EasingStyle.Quad,
-    TweenTime = 0.01,
-    Padding = UDim.new(0, 16),
-    SortOrder = Enum.SortOrder.LayoutOrder,
-    ScrollWheelInputEnabled = false,
-    TouchInputEnabled = false,
-    GamepadInputEnabled = false,
-    Archivable = false,
-    Name = "DropPageLayout",
-    Parent = DropdownFolder
+    Name = "DropdownFolder",
+    Parent = DropdownSelectReal
   })
+
+  local dropdownPages = {}
+  local function showDropdownPage(targetOrder)
+    for order, page in pairs(dropdownPages) do
+      if page and page.Parent then
+        page.Position = UDim2.new(0, 0, 0, 0)
+        page.Visible = (order == targetOrder)
+      end
+    end
+    local activePage = dropdownPages[targetOrder]
+    if activePage and activePage.Parent then
+      local scrollEntry = trackedScrollFrames[activePage]
+      if scrollEntry and scrollEntry.refreshFn then
+        task.defer(scrollEntry.refreshFn)
+      end
+    end
+  end
 
   -- /// Create Tab
 
   Tabs = {}
   function Tabs:CreateTab(Config)
-    local _Name = Config[1] or Config.Name or "" 
+    local _Name = Config[1] or Config.Name or ""
     local Icon = GetIcon(Config[2] or Config.Icon or "")
-    
+    local tabOrder = CountTab
+
     local ScrolLayers = Custom:Create("ScrollingFrame", {
       ScrollBarImageColor3 = Theme.BorderHover,
       ScrollBarImageTransparency = 0.55,
       ScrollBarThickness = 2,
       VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
       Active = true,
-      LayoutOrder = CountTab,
+      LayoutOrder = tabOrder,
       BackgroundTransparency = 1,
       BorderSizePixel = 0,
+      Position = UDim2.new(0, 0, 0, 0),
       Size = UDim2.new(1, 0, 1, 0),
+      Visible = (tabOrder == 0),
       Name = "ScrolLayers",
       Parent = LayersFolder
     })
@@ -2725,12 +2818,12 @@ function Speed_Library:CreateWindow(Config)
     registerScrollFrame(ScrolLayers)
 
     local Tab = Custom:Create("Frame", {
-      BackgroundColor3 = CountTab == 0 and Theme.TabActiveBg or Theme.TabHoverBg,
-      BackgroundTransparency = CountTab == 0 and 0.08 or 1,
+      BackgroundColor3 = tabOrder == 0 and Theme.TabActiveBg or Theme.TabHoverBg,
+      BackgroundTransparency = tabOrder == 0 and 0.08 or 1,
       BorderSizePixel = 0,
-      LayoutOrder = CountTab,
+      LayoutOrder = tabOrder,
       Size = UDim2.new(1, 0, 0, TabHeight),
-      ZIndex = CountTab == 0 and 2 or 1,
+      ZIndex = tabOrder == 0 and 2 or 1,
       Name = "Tab",
       Parent = ScrollTab
     })
@@ -2750,10 +2843,10 @@ function Speed_Library:CreateWindow(Config)
     }, Tab)
 
     local TabNameLabel = Custom:Create("TextLabel", {
-      Font = Enum.Font.GothamBold,
+      Font = Fonts.Bold,
       Text = _Name,
-      TextColor3 = CountTab == 0 and Theme.TextBright or Theme.TextTabIdle,
-      TextSize = 13,
+      TextColor3 = tabOrder == 0 and Theme.TextBright or Theme.TextTabIdle,
+      TextSize = 14,
       TextTruncate = Enum.TextTruncate.AtEnd,
       TextXAlignment = Enum.TextXAlignment.Left,
       BackgroundTransparency = 1,
@@ -2765,7 +2858,7 @@ function Speed_Library:CreateWindow(Config)
 
     local TabIconLabel = Custom:Create("ImageLabel", {
       Image = Icon,
-      ImageColor3 = CountTab == 0 and Theme.AccentSoft or Theme.TextTabIdle,
+      ImageColor3 = tabOrder == 0 and Theme.AccentSoft or Theme.TextTabIdle,
       AnchorPoint = Vector2.new(0, 0.5),
       BackgroundTransparency = 1,
       BorderSizePixel = 0,
@@ -2774,10 +2867,7 @@ function Speed_Library:CreateWindow(Config)
       Name = "FeatureImg",
     }, Tab)
 
-    if CountTab == 0 then
-      LayersPageLayout:JumpToIndex(0)
-      NameTab.Text = _Name
-
+    if tabOrder == 0 then
       local initChooseH = math.min(14, math.max(10, math.floor(TabHeight * 0.42)))
       local ChooseFrame = Custom:Create("Frame", {
         BackgroundColor3 = Theme.Accent,
@@ -2789,68 +2879,55 @@ function Speed_Library:CreateWindow(Config)
       }, Tab)
 
       Custom:Create("UICorner", { CornerRadius = UDim.new(1, 0) }, ChooseFrame)
+      activeChooseFrame = ChooseFrame
+    end
+
+    local tabEntry = {
+      order = tabOrder,
+      name = _Name,
+      tab = Tab,
+      page = ScrolLayers,
+      nameLabel = TabNameLabel,
+      iconLabel = TabIconLabel,
+      tweens = {},
+    }
+    tabEntries[tabOrder] = tabEntry
+
+    if tabOrder == 0 then
+      selectTab(0, true)
     end
 
     TabButton.MouseEnter:Connect(function()
-      if LayersPageLayout.CurrentPage ~= ScrolLayers then
-        TweenService:Create(Tab, TweenInfo.new(0.14), { BackgroundColor3 = Theme.TabHoverBg, BackgroundTransparency = 0.25 }):Play()
-        TweenService:Create(TabNameLabel, TweenInfo.new(0.14), { TextColor3 = Theme.TextTabHover }):Play()
-        TweenService:Create(TabIconLabel, TweenInfo.new(0.14), { ImageColor3 = Theme.TextTabHover }):Play()
+      if activeTabOrder ~= tabOrder then
+        cancelTweens(tabEntry.tweens)
+        local hoverInfo = TweenInfo.new(0.14)
+        local t1 = TweenService:Create(Tab, hoverInfo, { BackgroundColor3 = Theme.TabHoverBg, BackgroundTransparency = 0.25 })
+        local t2 = TweenService:Create(TabNameLabel, hoverInfo, { TextColor3 = Theme.TextTabHover })
+        local t3 = TweenService:Create(TabIconLabel, hoverInfo, { ImageColor3 = Theme.TextTabHover })
+        tabEntry.tweens = { t1, t2, t3 }
+        t1:Play()
+        t2:Play()
+        t3:Play()
       end
     end)
 
     TabButton.MouseLeave:Connect(function()
-      if LayersPageLayout.CurrentPage ~= ScrolLayers then
-        TweenService:Create(Tab, TweenInfo.new(0.14), { BackgroundTransparency = 1 }):Play()
-        TweenService:Create(TabNameLabel, TweenInfo.new(0.14), { TextColor3 = Theme.TextTabIdle }):Play()
-        TweenService:Create(TabIconLabel, TweenInfo.new(0.14), { ImageColor3 = Theme.TextTabIdle }):Play()
+      if activeTabOrder ~= tabOrder then
+        cancelTweens(tabEntry.tweens)
+        local leaveInfo = TweenInfo.new(0.14)
+        local t1 = TweenService:Create(Tab, leaveInfo, { BackgroundTransparency = 1 })
+        local t2 = TweenService:Create(TabNameLabel, leaveInfo, { TextColor3 = Theme.TextTabIdle })
+        local t3 = TweenService:Create(TabIconLabel, leaveInfo, { ImageColor3 = Theme.TextTabIdle })
+        tabEntry.tweens = { t1, t2, t3 }
+        t1:Play()
+        t2:Play()
+        t3:Play()
       end
     end)
 
     TabButton.Activated:Connect(function()
       CircleClick(TabButton, Player:GetMouse().X, Player:GetMouse().Y)
-      local FrameChoose = nil
-
-      for _, s in pairs(ScrollTab:GetChildren()) do
-        for _, v in pairs(s:GetChildren()) do
-          if v.Name == "ChooseFrame" then
-            FrameChoose = v
-            break
-          end
-        end
-
-        if FrameChoose then break end
-      end
-
-      if FrameChoose and Tab.LayoutOrder ~= LayersPageLayout.CurrentPage.LayoutOrder then
-        for _, TabFrame in pairs(ScrollTab:GetChildren()) do
-          if TabFrame.Name == "Tab" then
-            TweenService:Create(TabFrame, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = Theme.TabHoverBg, BackgroundTransparency = 1 }):Play()
-            local tName = TabFrame:FindFirstChild("TabName")
-            local tIcon = TabFrame:FindFirstChild("FeatureImg")
-            if tName then
-              TweenService:Create(tName, TweenInfo.new(0.18), { TextColor3 = Theme.TextTabIdle }):Play()
-            end
-            if tIcon then
-              TweenService:Create(tIcon, TweenInfo.new(0.18), { ImageColor3 = Theme.TextTabIdle }):Play()
-            end
-          end
-        end
-
-        local chooseH = math.min(14, math.max(10, math.floor(TabHeight * 0.42)))
-        local chooseOffsetY = math.floor((TabHeight - chooseH) / 2)
-
-        TweenService:Create(Tab, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundColor3 = Theme.TabActiveBg, BackgroundTransparency = 0.08 }):Play()
-        TweenService:Create(TabNameLabel, TweenInfo.new(0.18), { TextColor3 = Theme.TextBright }):Play()
-        TweenService:Create(TabIconLabel, TweenInfo.new(0.18), { ImageColor3 = Theme.AccentSoft }):Play()
-        TweenService:Create(FrameChoose, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-          Position = UDim2.new(0, 2, 0, chooseOffsetY + (TabHeight + 3) * Tab.LayoutOrder),
-          Size = UDim2.new(0, 3, 0, chooseH)
-        }):Play()
-
-        LayersPageLayout:JumpToIndex(Tab.LayoutOrder)
-        NameTab.Text = _Name
-      end
+      selectTab(tabOrder, false)
     end)
 
     --- /// Section
@@ -2914,10 +2991,10 @@ function Speed_Library:CreateWindow(Config)
       }, FeatureFrame)
 
       Custom:Create("TextLabel", {
-        Font = Enum.Font.GothamBold,
+        Font = Fonts.Bold,
         Text = Title,
         TextColor3 = Theme.TextPrimary,
-        TextSize = 13,
+        TextSize = 14,
         TextWrapped = true,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
@@ -3049,25 +3126,25 @@ function Speed_Library:CreateWindow(Config)
         Custom:ApplyCardStyle(Paragraph, 6)
 
         local ParagraphTitle = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamBold,
+          Font = Fonts.Bold,
           Text = Title,
           TextColor3 = Theme.TextPrimary,
-          TextSize = 13,
+          TextSize = 14,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
           Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -20, 0, 13),
+          Size = UDim2.new(1, -20, 0, 14),
           Name = "ParagraphTitle",
         }, Paragraph)
 
         local ParagraphContent = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamSemibold,
+          Font = Fonts.Medium,
           Text = Content,
           TextColor3 = Theme.TextSecondary,
-          TextSize = 12,
+          TextSize = 13,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
@@ -3120,10 +3197,10 @@ function Speed_Library:CreateWindow(Config)
         }, SectionAdd)
 
         local SeperatorTitle = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamBold,
+          Font = Fonts.Bold,
           Text = Title,
           TextColor3 = Theme.TextTabHover,
-          TextSize = 12,
+          TextSize = 13,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Center,
           BackgroundTransparency = 1,
@@ -3198,32 +3275,32 @@ function Speed_Library:CreateWindow(Config)
 
         local ButtonTitle = Custom:Create("TextLabel", {
           Name = "ButtonTitle",
-          Font = Enum.Font.GothamBold,
+          Font = Fonts.Bold,
           Text = Title,
           TextColor3 = Theme.TextPrimary,
-          TextSize = 13,
+          TextSize = 14,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
           Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -100, 0, 13)
+          Size = UDim2.new(1, -100, 0, 14)
         }, Button)
 
         local ButtonContent = Custom:Create("TextLabel", {
           Name = "ButtonContent",
-          Font = Enum.Font.GothamSemibold,
+          Font = Fonts.Medium,
           Text = Content,
           TextColor3 = Theme.TextSecondary,
-          TextSize = 12,
+          TextSize = 13,
           TextTransparency = 0,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Bottom,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 23),
-          Size = UDim2.new(1, -100, 0, 12)
+          Position = UDim2.new(0, 10, 0, 24),
+          Size = UDim2.new(1, -100, 0, 13)
         }, Button)
 
         ButtonContent.TextWrapped = true
@@ -3295,9 +3372,9 @@ function Speed_Library:CreateWindow(Config)
 
         local ToggleTitle = Custom:Create("TextLabel", {
           Name = "ToggleTitle",
-          Font = Enum.Font.GothamBold,
+          Font = Fonts.Bold,
           Text = Title,
-          TextSize = 13,
+          TextSize = 14,
           TextWrapped = true,
           TextColor3 = Theme.TextPrimary,
           TextXAlignment = Enum.TextXAlignment.Left,
@@ -3305,22 +3382,22 @@ function Speed_Library:CreateWindow(Config)
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
           Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -100, 0, 13)
+          Size = UDim2.new(1, -100, 0, 14)
         }, Toggle)
 
         local ToggleContent = Custom:Create("TextLabel", {
           Name = "ToggleContent",
-          Font = Enum.Font.GothamSemibold,
+          Font = Fonts.Medium,
           Text = Content,
-          TextSize = 12,
+          TextSize = 13,
           TextColor3 = Theme.TextSecondary,
           TextTransparency = 0,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Bottom,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 23),
-          Size = UDim2.new(1, -100, 0, 12)
+          Position = UDim2.new(0, 10, 0, 24),
+          Size = UDim2.new(1, -100, 0, 13)
         }, Toggle)
 
         ToggleContent.TextWrapped = true
@@ -3431,25 +3508,25 @@ function Speed_Library:CreateWindow(Config)
         Custom:ApplyCardStyle(Slider, 6)
 
         local SliderTitle = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamBold,
+          Font = Fonts.Bold,
           Text = Title,
           TextColor3 = Theme.TextPrimary,
-          TextSize = 13,
+          TextSize = 14,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
           Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -214, 0, 13),
+          Size = UDim2.new(1, -214, 0, 14),
           Name = "SliderTitle",
         }, Slider)
 
         local SliderContent = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamSemibold,
+          Font = Fonts.Medium,
           Text = Content,
           TextColor3 = Theme.TextSecondary,
-          TextSize = 12,
+          TextSize = 13,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
@@ -3494,10 +3571,10 @@ function Speed_Library:CreateWindow(Config)
         }, SliderInput)
 
         local TextBox = Custom:Create("TextBox", {
-          Font = Enum.Font.GothamBold,
+          Font = Fonts.Bold,
           Text = tostring(Default),
           TextColor3 = Theme.TextPrimary,
-          TextSize = 13,
+          TextSize = 14,
           TextXAlignment = Enum.TextXAlignment.Center,
           ClearTextOnFocus = false,
           BackgroundTransparency = 1,
@@ -3707,33 +3784,33 @@ function Speed_Library:CreateWindow(Config)
         Custom:ApplyCardStyle(Input, 6)
 
         local InputTitle = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamBold,
+          Font = Fonts.Bold,
           Text = Title,
           TextColor3 = Theme.TextPrimary,
-          TextSize = 13,
+          TextSize = 14,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
           Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -180, 0, 13),
+          Size = UDim2.new(1, -180, 0, 14),
           Name = "InputTitle",
         }, Input)
 
         local InputContent = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamSemibold,
+          Font = Fonts.Medium,
           Text = Content,
           TextColor3 = Theme.TextSecondary,
-          TextSize = 12,
+          TextSize = 13,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Bottom,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 23),
-          Size = UDim2.new(1, -180, 0, 12),
+          Position = UDim2.new(0, 10, 0, 24),
+          Size = UDim2.new(1, -180, 0, 13),
           Name = "InputContent",
           Parent = Input
         })
@@ -3757,12 +3834,12 @@ function Speed_Library:CreateWindow(Config)
 
         local InputTextBox = Custom:Create("TextBox", {
           CursorPosition = -1,
-          Font = Enum.Font.GothamSemibold,
+          Font = Fonts.Medium,
           PlaceholderColor3 = Theme.TextMuted,
           PlaceholderText = "Enter value...",
           Text = "",
           TextColor3 = Theme.TextPrimary,
-          TextSize = 12,
+          TextSize = 13,
           TextXAlignment = Enum.TextXAlignment.Left,
           AnchorPoint = Vector2.new(0, 0.5),
           BackgroundTransparency = 1,
@@ -3821,34 +3898,34 @@ function Speed_Library:CreateWindow(Config)
         }, Dropdown)
 
         local DropdownTitle = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamBold,
+          Font = Fonts.Bold,
           Text = Title,
           TextColor3 = Theme.TextPrimary,
-          TextSize = 13,
+          TextSize = 14,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
           Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -180, 0, 13),
+          Size = UDim2.new(1, -180, 0, 14),
           Name = "DropdownTitle",
           Parent = Dropdown
         })
 
         local DropdownContent = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamSemibold,
+          Font = Fonts.Medium,
           Text = Content,
           TextColor3 = Theme.TextSecondary,
-          TextSize = 12,
+          TextSize = 13,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Bottom,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 23),
-          Size = UDim2.new(1, -180, 0, 12),
+          Position = UDim2.new(0, 10, 0, 24),
+          Size = UDim2.new(1, -180, 0, 13),
           Name = "DropdownContent",
           Parent = Dropdown
         })
@@ -3865,22 +3942,23 @@ function Speed_Library:CreateWindow(Config)
           onResized = UpdateSizeSection
         })
 
+        local dropdownOrder = CountDropdown
         local SelectOptionsFrame = Custom:Create("Frame", {
           AnchorPoint = Vector2.new(1, 0.5),
           Position = UDim2.new(1, -10, 0.5, 0),
           Size = UDim2.new(0, 148, 0, 30),
           Name = "SelectOptionsFrame",
-          LayoutOrder = CountDropdown
+          LayoutOrder = dropdownOrder
         }, Dropdown)
 
         local dropdownPillStroke = Custom:ApplyPillStyle(SelectOptionsFrame, 6)
         Custom:BindCardHover(DropdownButton, Dropdown, dropdownCardStroke)
 
         local OptionSelecting = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamSemibold,
+          Font = Fonts.Medium,
           Text = "",
           TextColor3 = Theme.TextMuted,
-          TextSize = 12,
+          TextSize = 13,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
@@ -3928,8 +4006,8 @@ function Speed_Library:CreateWindow(Config)
             TweenService:Create(dropdownPillStroke, TweenInfo.new(0.16), { Color = Theme.Accent, Transparency = 0 }):Play()
             TweenService:Create(OptionImg, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Rotation = 180 }):Play()
 
+            showDropdownPage(dropdownOrder)
             MoreBlur.Visible = true
-            DropPageLayout:JumpToIndex(SelectOptionsFrame.LayoutOrder)
 
             local openInfo = TweenInfo.new(0.20, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             TweenService:Create(MoreBlur, openInfo, { BackgroundTransparency = 0.45 }):Play()
@@ -3945,12 +4023,15 @@ function Speed_Library:CreateWindow(Config)
           VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
           ClipsDescendants = true,
           Active = true,
-          LayoutOrder = CountDropdown,
+          LayoutOrder = dropdownOrder,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
+          Position = UDim2.new(0, 0, 0, 0),
           Size = UDim2.new(1, 0, 1, 0),
+          Visible = false,
           Name = "ScrollSelect",
         }, DropdownFolder)
+        dropdownPages[dropdownOrder] = ScrollSelect
 
         local DropListLayout = Custom:Create("UIListLayout", {
           Padding = UDim.new(0, 3),
@@ -3975,12 +4056,12 @@ function Speed_Library:CreateWindow(Config)
         registerScrollFrame(ScrollSelect, UpdateCanvasSize)
 
         local SearchBar = Custom:Create("TextBox", {
-          Font = Enum.Font.GothamSemibold,
+          Font = Fonts.Medium,
           PlaceholderText = "Search options...",
           PlaceholderColor3 = Theme.TextMuted,
           Text = "",
           TextColor3 = Theme.TextPrimary,
-          TextSize = 12,
+          TextSize = 13,
           TextXAlignment = Enum.TextXAlignment.Left,
           LayoutOrder = -1,
           Size = UDim2.new(1, 0, 0, 26),
@@ -4000,10 +4081,10 @@ function Speed_Library:CreateWindow(Config)
         end)
 
         local NoResultsLabel = Custom:Create("TextLabel", {
-          Font = Enum.Font.GothamMedium,
+          Font = Fonts.Medium,
           Text = "No matching options",
           TextColor3 = Theme.TextMuted,
-          TextSize = 12,
+          TextSize = 13,
           TextXAlignment = Enum.TextXAlignment.Center,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
@@ -4113,9 +4194,9 @@ function Speed_Library:CreateWindow(Config)
           }, Option)
 
           local OptionText = Custom:Create("TextLabel", {
-            Font = Enum.Font.GothamBold,
+            Font = Fonts.Bold,
             Text = OptionName,
-            TextSize = 12,
+            TextSize = 13,
             TextWrapped = true,
             TextColor3 = Theme.TextOption,
             TextXAlignment = Enum.TextXAlignment.Left,

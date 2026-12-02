@@ -1,6 +1,18 @@
 local Nofitication = {}
 local ActiveHandles = {}
 
+local function resolveFont(name, fallback)
+    local ok, font = pcall(function()
+        return Enum.Font[name]
+    end)
+    return (ok and font) or fallback
+end
+
+local NotifFonts = {
+    Bold = resolveFont("BuilderSansBold", Enum.Font.SourceSansBold),
+    Medium = resolveFont("BuilderSansMedium", Enum.Font.SourceSansSemibold),
+}
+
 local function getNotificationGui()
     if type(gethui) == "function" then
         local ok, hui = pcall(gethui)
@@ -130,10 +142,10 @@ function Nofitication:Notify(nofdebug, middledebug, all)
     WindowTitle.Position = UDim2.new(0, 8, 0, 2)
     WindowTitle.Size = UDim2.new(0, 222, 0, 22)
     WindowTitle.ZIndex = 4
-    WindowTitle.Font = Enum.Font.GothamBold
+    WindowTitle.Font = NotifFonts.Bold
     WindowTitle.Text = (nofdebug and nofdebug.Title) or ""
     WindowTitle.TextColor3 = Color3.fromRGB(230, 237, 248)
-    WindowTitle.TextSize = 12.000
+    WindowTitle.TextSize = 13.000
     WindowTitle.TextXAlignment = Enum.TextXAlignment.Left
 
     WindowDescription.Name = "WindowDescription"
@@ -146,10 +158,10 @@ function Nofitication:Notify(nofdebug, middledebug, all)
     WindowDescription.Position = UDim2.new(0, 8, 0, 34)
     WindowDescription.Size = UDim2.new(0, 216, 0, 40)
     WindowDescription.ZIndex = 4
-    WindowDescription.Font = Enum.Font.GothamMedium
+    WindowDescription.Font = NotifFonts.Medium
     WindowDescription.Text = (nofdebug and nofdebug.Description) or ""
     WindowDescription.TextColor3 = Color3.fromRGB(150, 164, 188)
-    WindowDescription.TextSize = 12.000
+    WindowDescription.TextSize = 13.000
     WindowDescription.TextWrapped = true
     WindowDescription.TextXAlignment = Enum.TextXAlignment.Left
     WindowDescription.TextYAlignment = Enum.TextYAlignment.Top
