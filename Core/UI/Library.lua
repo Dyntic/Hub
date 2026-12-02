@@ -2730,6 +2730,7 @@ function Speed_Library:CreateWindow(Config)
       BorderSizePixel = 0,
       LayoutOrder = CountTab,
       Size = UDim2.new(1, 0, 0, TabHeight),
+      ZIndex = CountTab == 0 and 2 or 1,
       Name = "Tab",
       Parent = ScrollTab
     })
@@ -2783,6 +2784,7 @@ function Speed_Library:CreateWindow(Config)
         BorderSizePixel = 0,
         Position = UDim2.new(0, 2, 0, math.floor((TabHeight - initChooseH) / 2)),
         Size = UDim2.new(0, 3, 0, initChooseH),
+        ZIndex = 5,
         Name = "ChooseFrame",
       }, Tab)
 
