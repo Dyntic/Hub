@@ -78,14 +78,18 @@ function Nofitication:Notify(nofdebug, middledebug, all)
         and math.abs(rawOutline.R - (100 / 255)) < 0.02
         and math.abs(rawOutline.G - (100 / 255)) < 0.02
         and math.abs(rawOutline.B - (100 / 255)) < 0.02
-    local resolvedOutline = (typeof(rawOutline) == "Color3" and not isLegacyGray)
+    local isLegacyBrightBlue = typeof(rawOutline) == "Color3"
+        and math.abs(rawOutline.R - (78 / 255)) < 0.02
+        and math.abs(rawOutline.G - (148 / 255)) < 0.02
+        and math.abs(rawOutline.B - (255 / 255)) < 0.02
+    local resolvedOutline = (typeof(rawOutline) == "Color3" and not isLegacyGray and not isLegacyBrightBlue)
         and rawOutline
-        or Color3.fromRGB(78, 148, 255)
+        or Color3.fromRGB(79, 134, 236)
 
     Window.Name = "Window"
     Window.Parent = ambientShadow
     Window.AutoLocalize = false
-    Window.BackgroundColor3 = Color3.fromRGB(9, 15, 30)
+    Window.BackgroundColor3 = Color3.fromRGB(11, 15, 23)
     Window.BorderSizePixel = 0
     Window.ClipsDescendants = true
     Window.Position = UDim2.new(0, 5, 0, 5)
@@ -93,13 +97,13 @@ function Nofitication:Notify(nofdebug, middledebug, all)
     Window.ZIndex = 2
 
     local WindowCorner = Instance.new("UICorner")
-    WindowCorner.CornerRadius = UDim.new(0, 6)
+    WindowCorner.CornerRadius = UDim.new(0, 7)
     WindowCorner.Parent = Window
 
     local WindowStroke = Instance.new("UIStroke")
-    WindowStroke.Color = Color3.fromRGB(85, 148, 255)
+    WindowStroke.Color = Color3.fromRGB(38, 48, 68)
     WindowStroke.Thickness = 1
-    WindowStroke.Transparency = 0.66
+    WindowStroke.Transparency = 0.22
     WindowStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     WindowStroke.Parent = Window
 
@@ -112,6 +116,10 @@ function Nofitication:Notify(nofdebug, middledebug, all)
     Outline_A.Size = UDim2.new(0, 230, 0, 2)
     Outline_A.ZIndex = 5
 
+    local OutlineCorner = Instance.new("UICorner")
+    OutlineCorner.CornerRadius = UDim.new(1, 0)
+    OutlineCorner.Parent = Outline_A
+
     WindowTitle.Name = "WindowTitle"
     WindowTitle.Parent = Window
     WindowTitle.AutoLocalize = false
@@ -122,9 +130,9 @@ function Nofitication:Notify(nofdebug, middledebug, all)
     WindowTitle.Position = UDim2.new(0, 8, 0, 2)
     WindowTitle.Size = UDim2.new(0, 222, 0, 22)
     WindowTitle.ZIndex = 4
-    WindowTitle.Font = Enum.Font.GothamSemibold
+    WindowTitle.Font = Enum.Font.GothamBold
     WindowTitle.Text = (nofdebug and nofdebug.Title) or ""
-    WindowTitle.TextColor3 = Color3.fromRGB(238, 246, 255)
+    WindowTitle.TextColor3 = Color3.fromRGB(230, 237, 248)
     WindowTitle.TextSize = 12.000
     WindowTitle.TextXAlignment = Enum.TextXAlignment.Left
 
@@ -138,9 +146,9 @@ function Nofitication:Notify(nofdebug, middledebug, all)
     WindowDescription.Position = UDim2.new(0, 8, 0, 34)
     WindowDescription.Size = UDim2.new(0, 216, 0, 40)
     WindowDescription.ZIndex = 4
-    WindowDescription.Font = Enum.Font.GothamSemibold
+    WindowDescription.Font = Enum.Font.GothamMedium
     WindowDescription.Text = (nofdebug and nofdebug.Description) or ""
-    WindowDescription.TextColor3 = Color3.fromRGB(172, 194, 228)
+    WindowDescription.TextColor3 = Color3.fromRGB(150, 164, 188)
     WindowDescription.TextSize = 12.000
     WindowDescription.TextWrapped = true
     WindowDescription.TextXAlignment = Enum.TextXAlignment.Left
@@ -160,9 +168,9 @@ function Nofitication:Notify(nofdebug, middledebug, all)
         ActiveHandles[handle] = nil
         if ambientShadow and ambientShadow.Parent then
             pcall(function()
-                ambientShadow:TweenSize(UDim2.new(0, 0, 0, 0), "Out", "Linear", 0.2, true)
+                ambientShadow:TweenSize(UDim2.new(0, 0, 0, 0), "Out", "Quad", 0.22, true)
             end)
-            task.delay(0.2, function()
+            task.delay(0.22, function()
                 if ambientShadow and ambientShadow.Parent then
                     ambientShadow:Destroy()
                 end
@@ -189,11 +197,11 @@ function Nofitication:Notify(nofdebug, middledebug, all)
     end
 
     if SelectedType == "default" then
-        ambientShadow:TweenSize(UDim2.new(0, 240, 0, 90), "Out", "Linear", 0.2, true)
+        ambientShadow:TweenSize(UDim2.new(0, 240, 0, 90), "Out", "Quad", 0.22, true)
         Window.Size = UDim2.new(0, 230, 0, 80)
         scheduleAutoDismiss(middledebug and middledebug.Time)
     elseif SelectedType == "image" then
-        ambientShadow:TweenSize(UDim2.new(0, 240, 0, 90), "Out", "Linear", 0.2, true)
+        ambientShadow:TweenSize(UDim2.new(0, 240, 0, 90), "Out", "Quad", 0.22, true)
         Window.Size = UDim2.new(0, 230, 0, 80)
         WindowTitle.Position = UDim2.new(0, 24, 0, 2)
         local ImageButton = Instance.new("ImageButton")
@@ -210,7 +218,7 @@ function Nofitication:Notify(nofdebug, middledebug, all)
         ImageButton.ImageColor3 = (all and all.ImageColor) or Color3.fromRGB(255, 255, 255)
         scheduleAutoDismiss(middledebug and middledebug.Time)
     elseif SelectedType == "option" then
-        ambientShadow:TweenSize(UDim2.new(0, 240, 0, 110), "Out", "Linear", 0.2, true)
+        ambientShadow:TweenSize(UDim2.new(0, 240, 0, 110), "Out", "Quad", 0.22, true)
         Window.Size = UDim2.new(0, 230, 0, 100)
         local Uncheck = Instance.new("ImageButton")
         local Check = Instance.new("ImageButton")
@@ -226,7 +234,7 @@ function Nofitication:Notify(nofdebug, middledebug, all)
         Uncheck.ZIndex = 5
         Uncheck.AutoButtonColor = false
         Uncheck.Image = "http://www.roblox.com/asset/?id=6031094678"
-        Uncheck.ImageColor3 = Color3.fromRGB(255, 84, 84)
+        Uncheck.ImageColor3 = Color3.fromRGB(212, 86, 92)
 
         Check.Name = "Check"
         Check.Parent = Window
@@ -239,7 +247,7 @@ function Nofitication:Notify(nofdebug, middledebug, all)
         Check.ZIndex = 5
         Check.AutoButtonColor = false
         Check.Image = "http://www.roblox.com/asset/?id=6031094667"
-        Check.ImageColor3 = Color3.fromRGB(83, 230, 50)
+        Check.ImageColor3 = Color3.fromRGB(74, 176, 126)
 
         Uncheck.MouseButton1Click:Connect(function()
             if dismissed then

@@ -7,7 +7,7 @@ end)
 
 local function notify(title, content, duration)
     if Notification and Notification.Notify then
-        Notification:Notify({ Title = title, Description = content }, { OutlineColor = Color3.fromRGB(78, 148, 255), Time = duration or 5, Type = "default" })
+        Notification:Notify({ Title = title, Description = content }, { OutlineColor = Color3.fromRGB(79, 134, 236), Time = duration or 5, Type = "default" })
     end
 end
 
