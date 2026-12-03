@@ -5,7 +5,7 @@ return {
     statsEndpoint = "https://dyntic-stats-worker.skedz.workers.dev",
 
     keyless = {
-        [134649509355224] = "SnipeForAnimals.lua",
+        [134649509355224] = "SnipeForAnimals",
         [6447798030] = "FunkyFriday",
     },
 }
