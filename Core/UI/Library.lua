@@ -44,18 +44,69 @@ local function GetSafeGuiParent()
   return Player:WaitForChild("PlayerGui")
 end
 
-local function MeasureTextSize(text, textSize, font, maxWidth)
-  if type(text) ~= "string" or text == "" then
-    return Vector2.new(0, 0)
+local TEXT_WIDTH_SAFETY_PAD = 6
+local TEXT_HEIGHT_SAFETY_PAD = 4
+local TITLE_HEIGHT_SAFETY_PAD = 2
+local CARD_PAD_TOP = 9
+local CARD_PAD_BOTTOM = 7
+local CARD_DEFAULT_GAP = 2
+local TEXT_BOUNDS_CACHE_LIMIT = 600
+
+local textBoundsCache = {}
+local textBoundsCacheCount = 0
+local textBoundsPending = {}
+local textBoundsAsyncSupported = true
+
+local function GetFontFace(labelOrFont)
+  if typeof(labelOrFont) == "Instance" then
+    local ok, face = pcall(function()
+      return labelOrFont.FontFace
+    end)
+    if ok and typeof(face) == "Font" then
+      return face
+    end
+    labelOrFont = labelOrFont.Font
   end
-  local width = math.max(10, maxWidth or 2000)
-  local ok, bounds = pcall(function()
-    return TextService:GetTextSize(text, textSize, font, Vector2.new(width, 2000))
-  end)
-  if ok and bounds then
-    return bounds
+  if typeof(labelOrFont) == "Font" then
+    return labelOrFont
+  end
+  if typeof(labelOrFont) == "EnumItem" then
+    local ok, face = pcall(function()
+      return Font.fromEnum(labelOrFont)
+    end)
+    if ok and typeof(face) == "Font" then
+      return face
+    end
   end
   return nil
+end
+
+local function GetFontKey(fontFace, enumFont)
+  if typeof(fontFace) == "Font" then
+    return tostring(fontFace.Family) .. "|" .. tostring(fontFace.Weight) .. "|" .. tostring(fontFace.Style)
+  end
+  return tostring(enumFont)
+end
+
+local function MakeBoundsCacheKey(text, textSize, fontKey, widthKey, richText)
+  return table.concat({
+    fontKey,
+    tostring(textSize),
+    tostring(widthKey),
+    richText and "1" or "0",
+    text
+  }, "\31")
+end
+
+local function CacheBounds(key, bounds)
+  if textBoundsCacheCount >= TEXT_BOUNDS_CACHE_LIMIT then
+    table.clear(textBoundsCache)
+    textBoundsCacheCount = 0
+  end
+  if textBoundsCache[key] == nil then
+    textBoundsCacheCount += 1
+  end
+  textBoundsCache[key] = bounds
 end
 
 local function CountExplicitLines(text)
@@ -69,65 +120,246 @@ local function CountExplicitLines(text)
   return lines
 end
 
+local function ComputeAdjustedHeight(rawY, textSize, lineHeight, explicitLines, heightBuf)
+  local lh = (type(lineHeight) == "number" and lineHeight > 1) and lineHeight or 1
+  local baseY = math.ceil(rawY)
+  if lh > 1 and (explicitLines > 1 or rawY > (textSize * 1.15)) then
+    baseY = math.ceil(rawY * lh)
+  end
+  local explicitFloor = 0
+  if explicitLines > 0 then
+    explicitFloor = math.ceil(((explicitLines - 1) * textSize * lh) + textSize)
+  end
+  return math.max(baseY, explicitFloor) + (heightBuf or TEXT_HEIGHT_SAFETY_PAD)
+end
+
+-- Pre-warm BuilderSans font faces so GetTextBoundsAsync resolves cleanly on first use
+task.spawn(function()
+  for _, fontEnum in pairs(Fonts) do
+    local face = GetFontFace(fontEnum)
+    if face then
+      pcall(function()
+        local params = Instance.new("GetTextBoundsParams")
+        params.Text = "Warmup"
+        params.Font = face
+        params.Size = 14
+        params.Width = 200
+        TextService:GetTextBoundsAsync(params)
+      end)
+    end
+  end
+end)
+
+local function MeasureTextSize(text, textSize, font, maxWidth, opts)
+  if type(text) ~= "string" or text == "" then
+    return Vector2.new(0, 0), true
+  end
+  local size = tonumber(textSize) or 13
+  local widthPad = (opts and opts.widthPadding) or TEXT_WIDTH_SAFETY_PAD
+  local heightBuf = (opts and opts.heightBuffer) or TEXT_HEIGHT_SAFETY_PAD
+  local lineHeight = (opts and opts.lineHeight) or 1
+  local richText = (opts and opts.richText) == true
+  local fontFace = (opts and opts.fontFace) or GetFontFace(font)
+  local safeWidth = math.max(10, math.floor((maxWidth or 2000) - widthPad))
+  local explicitLines = CountExplicitLines(text)
+  local fontKey = GetFontKey(fontFace, font)
+  local cacheKey = MakeBoundsCacheKey(text, size, fontKey, safeWidth, richText)
+
+  local cached = textBoundsCache[cacheKey]
+  if cached then
+    local adjY = ComputeAdjustedHeight(cached.Y, size, lineHeight, explicitLines, heightBuf)
+    return Vector2.new(math.ceil(cached.X), adjY), true
+  end
+
+  local fallbackWidth = math.max(10, math.floor(safeWidth * 0.96))
+  local ok, bounds = pcall(function()
+    return TextService:GetTextSize(text, size, font, Vector2.new(fallbackWidth, 10000))
+  end)
+  if ok and bounds then
+    local adjY = ComputeAdjustedHeight(bounds.Y, size, lineHeight, explicitLines, heightBuf)
+    return Vector2.new(math.ceil(bounds.X), adjY), false
+  end
+
+  local estY = ComputeAdjustedHeight(size * math.max(1, explicitLines), size, lineHeight, explicitLines, heightBuf)
+  return Vector2.new(safeWidth, estY), false
+end
+
+local function RequestExactTextBounds(text, textSize, font, maxWidth, opts, onDone)
+  if not textBoundsAsyncSupported or type(text) ~= "string" or text == "" then
+    return
+  end
+  local size = tonumber(textSize) or 13
+  local widthPad = (opts and opts.widthPadding) or TEXT_WIDTH_SAFETY_PAD
+  local fontFace = (opts and opts.fontFace) or GetFontFace(font)
+  if not fontFace then
+    return
+  end
+  local safeWidth = math.max(10, math.floor((maxWidth or 2000) - widthPad))
+  local richText = (opts and opts.richText) == true
+  local fontKey = GetFontKey(fontFace, font)
+  local cacheKey = MakeBoundsCacheKey(text, size, fontKey, safeWidth, richText)
+
+  if textBoundsCache[cacheKey] then
+    return
+  end
+
+  if textBoundsPending[cacheKey] then
+    if type(onDone) == "function" then
+      table.insert(textBoundsPending[cacheKey], onDone)
+    end
+    return
+  end
+
+  local waiters = {}
+  if type(onDone) == "function" then
+    table.insert(waiters, onDone)
+  end
+  textBoundsPending[cacheKey] = waiters
+
+  task.spawn(function()
+    local ok, result = pcall(function()
+      local params = Instance.new("GetTextBoundsParams")
+      params.Text = text
+      params.Font = fontFace
+      params.Size = size
+      params.Width = safeWidth
+      if richText then
+        pcall(function()
+          params.RichText = true
+        end)
+      end
+      return TextService:GetTextBoundsAsync(params)
+    end)
+
+    local callbacks = textBoundsPending[cacheKey]
+    textBoundsPending[cacheKey] = nil
+
+    if ok and typeof(result) == "Vector2" then
+      CacheBounds(cacheKey, result)
+      if callbacks then
+        for _, cb in ipairs(callbacks) do
+          pcall(cb)
+        end
+      end
+    else
+      local canCreate = pcall(Instance.new, "GetTextBoundsParams")
+      if not canCreate then
+        textBoundsAsyncSupported = false
+      end
+    end
+  end)
+end
+
 local function ResizeCardItem(itemFrame, titleLabel, contentLabel, opts)
-  local scale = (type(opts.uiScale) == "number" and opts.uiScale > 0) and opts.uiScale or 1
-  local widthOffset = opts.widthOffset or -100
-  local minContentH = opts.minContentHeight or 12
-  local contentGap = opts.contentGap or 0
+  local scale = (type(opts.uiScale) == "number" and opts.uiScale > 0) and opts.uiScale or nil
+  local widthOffset = opts.widthOffset or -64
+  local minContentH = opts.minContentHeight or 14
+  local contentGap = (opts.contentGap ~= nil) and opts.contentGap or CARD_DEFAULT_GAP
   local minFrameH = opts.minFrameHeight or 0
   local extraHeight = opts.extraHeight or 0
   local fallbackWidth = opts.fallbackWidth or 0
+  local topPad = opts.topPadding or CARD_PAD_TOP
+  local bottomPad = opts.bottomPadding or CARD_PAD_BOTTOM
 
-  local rawX = contentLabel.AbsoluteSize.X / scale
-  if rawX <= 10 then
-    rawX = titleLabel.AbsoluteSize.X / scale
+  if titleLabel.TextYAlignment ~= Enum.TextYAlignment.Top then
+    titleLabel.TextYAlignment = Enum.TextYAlignment.Top
   end
-  if rawX <= 10 then
-    rawX = fallbackWidth
-  end
-  if rawX > 10 and opts.onMeasuredWidth then
-    opts.onMeasuredWidth(rawX)
+  if contentLabel.TextYAlignment ~= Enum.TextYAlignment.Top then
+    contentLabel.TextYAlignment = Enum.TextYAlignment.Top
   end
 
   local titleText = titleLabel.Text or ""
-  local minTitleH = math.max(14, titleLabel.TextSize or 14)
-  local titleH = minTitleH
-  if titleText ~= "" then
-    if rawX > 10 then
-      local bounds = MeasureTextSize(titleText, titleLabel.TextSize, titleLabel.Font, rawX)
-      if bounds then
-        titleH = math.max(minTitleH, bounds.Y)
-      end
-    else
-      titleH = math.max(minTitleH, minTitleH * CountExplicitLines(titleText))
+  local contentText = contentLabel.Text or ""
+  if opts.hideWhenEmpty then
+    contentLabel.Visible = (contentText ~= "")
+  end
+
+  local liveRawX = 0
+  if scale then
+    if titleLabel.AbsoluteSize.X > 0 then
+      liveRawX = titleLabel.AbsoluteSize.X / scale
+    end
+    if liveRawX <= 10 and contentLabel.Visible and contentLabel.AbsoluteSize.X > 0 then
+      liveRawX = contentLabel.AbsoluteSize.X / scale
+    end
+    if liveRawX <= 10 and itemFrame.AbsoluteSize.X > 0 then
+      liveRawX = (itemFrame.AbsoluteSize.X / scale) + widthOffset
     end
   end
 
-  local contentText = contentLabel.Text or ""
+  local usedLiveWidth = (liveRawX > 10)
+  local rawX = liveRawX
+  if not usedLiveWidth then
+    if not opts.allowFallbackWidth then
+      return false, false, false
+    end
+    rawX = fallbackWidth
+    if rawX <= 10 then
+      return false, false, false
+    end
+  elseif opts.onMeasuredWidth then
+    opts.onMeasuredWidth(rawX)
+  end
+
+  local minTitleH = math.max(14, (titleLabel.TextSize or 14) + TITLE_HEIGHT_SAFETY_PAD)
+  local titleH = minTitleH
+  local titleExact = true
+  if titleText ~= "" then
+    local titleOpts = {
+      fontFace = GetFontFace(titleLabel),
+      lineHeight = titleLabel.LineHeight,
+      richText = titleLabel.RichText,
+      widthPadding = TEXT_WIDTH_SAFETY_PAD,
+      heightBuffer = TITLE_HEIGHT_SAFETY_PAD
+    }
+    local bounds, exact = MeasureTextSize(titleText, titleLabel.TextSize, titleLabel.Font, rawX, titleOpts)
+    titleExact = exact
+    if bounds then
+      titleH = math.max(minTitleH, bounds.Y)
+    end
+    if not exact and opts.onAsyncReady then
+      RequestExactTextBounds(titleText, titleLabel.TextSize, titleLabel.Font, rawX, titleOpts, opts.onAsyncReady)
+    end
+  end
+  if type(opts.titleMinExtraY) == "number" and opts.titleMinExtraY > titleH then
+    titleH = opts.titleMinExtraY
+  end
+
   local contentH = minContentH
+  local contentExact = true
   if contentText ~= "" then
-    if rawX > 10 then
-      local bounds = MeasureTextSize(contentText, contentLabel.TextSize, contentLabel.Font, rawX)
-      if bounds then
-        contentH = math.max(minContentH, bounds.Y)
-      end
-    else
-      contentH = math.max(minContentH, minContentH * CountExplicitLines(contentText))
+    local contentOpts = {
+      fontFace = GetFontFace(contentLabel),
+      lineHeight = contentLabel.LineHeight,
+      richText = contentLabel.RichText,
+      widthPadding = TEXT_WIDTH_SAFETY_PAD,
+      heightBuffer = TEXT_HEIGHT_SAFETY_PAD
+    }
+    local bounds, exact = MeasureTextSize(contentText, contentLabel.TextSize, contentLabel.Font, rawX, contentOpts)
+    contentExact = exact
+    if bounds then
+      contentH = math.max(minContentH, bounds.Y)
+    end
+    if not exact and opts.onAsyncReady then
+      RequestExactTextBounds(contentText, contentLabel.TextSize, contentLabel.Font, rawX, contentOpts, opts.onAsyncReady)
+    end
+    if type(opts.contentMinExtraY) == "number" and opts.contentMinExtraY > contentH then
+      contentH = opts.contentMinExtraY
     end
   elseif opts.hideWhenEmpty then
     contentH = 0
   end
 
-  local contentY = 10 + titleH + contentGap
+  local contentY = topPad + titleH + contentGap
   local frameH
   if opts.hideWhenEmpty and contentText == "" then
-    frameH = math.max(opts.emptyFrameHeight or minFrameH, 10 + titleH + 9, extraHeight)
+    frameH = math.max(opts.emptyFrameHeight or minFrameH, topPad + titleH + bottomPad, extraHeight)
   else
-    frameH = math.max(minFrameH, contentY + contentH + 10, extraHeight)
+    frameH = math.max(minFrameH, contentY + contentH + bottomPad, extraHeight)
   end
 
-  local centerEmpty = (opts.centerTitleWhenEmpty and contentText == "" and titleH <= (minTitleH + 2))
-  local titlePos = centerEmpty and UDim2.new(0, 10, 0.5, -math.floor(titleH / 2)) or UDim2.new(0, 10, 0, 10)
+  local centerEmpty = (opts.centerTitleWhenEmpty and contentText == "" and titleH <= (minTitleH + 4))
+  local titlePos = centerEmpty and UDim2.new(0, 10, 0.5, -math.floor(titleH / 2)) or UDim2.new(0, 10, 0, topPad)
   local titleSize = UDim2.new(1, widthOffset, 0, titleH)
   local contentPos = UDim2.new(0, 10, 0, contentY)
   local contentSize = UDim2.new(1, widthOffset, 0, contentH)
@@ -140,7 +372,7 @@ local function ResizeCardItem(itemFrame, titleLabel, contentLabel, opts)
     or itemFrame.Size.Y.Offset ~= frameH
   )
   if not changed then
-    return false
+    return false, usedLiveWidth, (not titleExact or not contentExact)
   end
 
   titleLabel.Position = titlePos
@@ -148,7 +380,7 @@ local function ResizeCardItem(itemFrame, titleLabel, contentLabel, opts)
   contentLabel.Position = contentPos
   contentLabel.Size = contentSize
   itemFrame.Size = UDim2.new(1, 0, 0, frameH)
-  return true
+  return true, usedLiveWidth, (not titleExact or not contentExact)
 end
 
 local Custom = {}
@@ -2051,6 +2283,7 @@ function Speed_Library:CreateWindow(Config)
   local activeChooseTween = nil
   local activeChooseFrame = nil
   local closeDropdownRef = nil
+  local scheduleTabReflowRef = nil
 
   local function cancelTweens(list)
     if type(list) ~= "table" then
@@ -2066,7 +2299,17 @@ function Speed_Library:CreateWindow(Config)
     table.clear(list)
   end
 
-  local function selectTab(targetOrder, instant)
+  local function removeFromList(list, value)
+    if type(list) ~= "table" then
+      return
+    end
+    local idx = table.find(list, value)
+    if idx then
+      table.remove(list, idx)
+    end
+  end
+
+  local function selectTab(targetOrder, instant, skipReflow)
     local target = tabEntries[targetOrder]
     if not target then
       return
@@ -2128,6 +2371,10 @@ function Speed_Library:CreateWindow(Config)
         tw:Play()
       end
     end
+
+    if not skipReflow and scheduleTabReflowRef then
+      scheduleTabReflowRef(targetOrder)
+    end
   end
 
   local function UpdateSize()
@@ -2185,21 +2432,53 @@ function Speed_Library:CreateWindow(Config)
     UpdateSize()
   end
 
+  local function getEstimatedCardWidth()
+    local baseW = math.max(320, SizeUi.X.Offset)
+    local layersW = math.max(160, baseW - (TabWidth + 30))
+    return math.max(140, layersW - 10)
+  end
+
   local isWindowOpen = true
   local isRestoringScroll = false
   local activeWindowTween = initTween
   local windowAnimConn = nil
+  local windowAnimToken = 0
+  local postOpenConn = nil
+  local tabReflowConn = nil
+  local viewportConn = nil
+  local globalReflowQueued = false
   local trackedScrollFrames = {}
+  local allCardItems = {}
+  local allSections = {}
+  local allDropdownOptions = {}
 
   local function getReadyScale()
-    if not DropShadowHolder.Visible then return nil end
+    if not DropShadowHolder or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
+      return nil
+    end
     local currentScale = MainScale and MainScale.Scale or targetWindowScale
-    if currentScale < (targetWindowScale * 0.96) then return nil end
+    if currentScale < (targetWindowScale * 0.96) then
+      return nil
+    end
     return currentScale
   end
 
   local function bindItemResize(itemFrame, titleLabel, contentLabel, opts)
-    local lastWidth = 0
+    local lastValidWidth = 0
+    local lastTitleText = titleLabel.Text or ""
+    local lastContentText = contentLabel.Text or ""
+    local titleLiveFloor = 0
+    local contentLiveFloor = 0
+    local pendingRefresh = false
+
+    local itemRecord = {
+      frame = itemFrame,
+      tabOrder = opts.tabOrder,
+      sectionRecord = opts.sectionRecord,
+      dirty = true,
+      refresh = nil
+    }
+
     local wrappedOpts = {
       widthOffset = opts.widthOffset,
       minContentHeight = opts.minContentHeight,
@@ -2208,33 +2487,223 @@ function Speed_Library:CreateWindow(Config)
       emptyFrameHeight = opts.emptyFrameHeight,
       hideWhenEmpty = opts.hideWhenEmpty,
       centerTitleWhenEmpty = opts.centerTitleWhenEmpty,
+      topPadding = opts.topPadding,
+      bottomPadding = opts.bottomPadding,
       onMeasuredWidth = function(w)
-        lastWidth = w
+        if lastValidWidth > 10 and math.abs(w - lastValidWidth) > 1.5 then
+          titleLiveFloor = 0
+          contentLiveFloor = 0
+        end
+        lastValidWidth = w
       end
     }
 
-    local function apply(useScale)
-      wrappedOpts.uiScale = useScale
-      wrappedOpts.fallbackWidth = lastWidth
-      wrappedOpts.extraHeight = opts.extraHeightFn and opts.extraHeightFn() or 0
-      return ResizeCardItem(itemFrame, titleLabel, contentLabel, wrappedOpts)
+    local function isItemVisibleForMeasure()
+      if not itemFrame or not itemFrame.Parent or not itemFrame.Visible then
+        return false
+      end
+      if not DropShadowHolder or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
+        return false
+      end
+      if opts.tabPage and not opts.tabPage.Visible then
+        return false
+      end
+      return true
     end
 
-    apply(getReadyScale())
+    local function scheduleItemRefresh()
+      if pendingRefresh then
+        return
+      end
+      pendingRefresh = true
+      task.defer(function()
+        pendingRefresh = false
+        if itemRecord.refresh then
+          itemRecord.refresh(false, false)
+        end
+      end)
+    end
+
+    wrappedOpts.onAsyncReady = scheduleItemRefresh
+
+    local function syncTextChangeState()
+      local curTitle = titleLabel.Text or ""
+      local curContent = contentLabel.Text or ""
+      if curTitle ~= lastTitleText then
+        lastTitleText = curTitle
+        titleLiveFloor = 0
+        itemRecord.dirty = true
+      end
+      if curContent ~= lastContentText then
+        lastContentText = curContent
+        contentLiveFloor = 0
+        itemRecord.dirty = true
+      end
+    end
+
+    local function apply(allowFallback, suppressSectionNotify)
+      if not itemFrame or not itemFrame.Parent then
+        return false
+      end
+      syncTextChangeState()
+
+      if opts.beforeMeasure then
+        opts.beforeMeasure()
+      end
+
+      wrappedOpts.extraHeight = opts.extraHeightFn and opts.extraHeightFn() or 0
+      wrappedOpts.titleMinExtraY = titleLiveFloor
+      wrappedOpts.contentMinExtraY = contentLiveFloor
+
+      local readyScale = getReadyScale()
+      local canLive = (readyScale ~= nil) and isItemVisibleForMeasure()
+
+      if not canLive then
+        itemRecord.dirty = true
+        if opts.sectionRecord then
+          opts.sectionRecord.dirty = true
+        end
+        if not allowFallback then
+          return false
+        end
+        local fallbackW = lastValidWidth
+        if fallbackW <= 10 then
+          fallbackW = math.max(80, getEstimatedCardWidth() + (opts.widthOffset or -64))
+        end
+        wrappedOpts.uiScale = nil
+        wrappedOpts.allowFallbackWidth = true
+        wrappedOpts.fallbackWidth = fallbackW
+        local changed = ResizeCardItem(itemFrame, titleLabel, contentLabel, wrappedOpts)
+        if changed and not suppressSectionNotify and opts.onResized then
+          opts.onResized(false, false)
+        end
+        return changed
+      end
+
+      wrappedOpts.uiScale = readyScale
+      wrappedOpts.allowFallbackWidth = false
+      wrappedOpts.fallbackWidth = lastValidWidth
+
+      local changed, usedLiveWidth = ResizeCardItem(itemFrame, titleLabel, contentLabel, wrappedOpts)
+      if usedLiveWidth then
+        itemRecord.dirty = false
+        if changed and not suppressSectionNotify and opts.onResized then
+          opts.onResized(false, false)
+        end
+        return changed
+      end
+
+      itemRecord.dirty = true
+      if opts.sectionRecord then
+        opts.sectionRecord.dirty = true
+      end
+      return false
+    end
+
+    itemRecord.refresh = apply
+
+    local function checkLiveTextBounds(label, isTitle)
+      local scale = getReadyScale()
+      if not scale or not isItemVisibleForMeasure() then
+        return
+      end
+      if not label or not label.Parent or not label.Visible then
+        return
+      end
+      local txt = label.Text or ""
+      if txt == "" or label.AbsoluteSize.X <= 10 then
+        return
+      end
+      local boundsY = label.TextBounds.Y / scale
+      if boundsY <= 0 then
+        return
+      end
+      local pad = isTitle and TITLE_HEIGHT_SAFETY_PAD or TEXT_HEIGHT_SAFETY_PAD
+      local needed = math.ceil(boundsY) + pad
+      local currentH = label.Size.Y.Offset
+      if (not label.TextFits) or (needed > currentH + 1) then
+        if isTitle then
+          if needed > titleLiveFloor then
+            titleLiveFloor = needed
+            scheduleItemRefresh()
+          end
+        else
+          if needed > contentLiveFloor then
+            contentLiveFloor = needed
+            scheduleItemRefresh()
+          end
+        end
+      end
+    end
+
+    table.insert(allCardItems, itemRecord)
+    local tabEntry = (opts.tabOrder ~= nil) and tabEntries[opts.tabOrder] or nil
+    if tabEntry and tabEntry.items then
+      table.insert(tabEntry.items, itemRecord)
+    end
+    if opts.sectionRecord and opts.sectionRecord.items then
+      table.insert(opts.sectionRecord.items, itemRecord)
+    end
+
+    -- Perform safe initial sizing (uses estimated width if window is still opening, stays dirty until settled)
+    apply(true, true)
+
+    itemFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+      if getReadyScale() and isItemVisibleForMeasure() then
+        scheduleItemRefresh()
+      else
+        itemRecord.dirty = true
+      end
+    end)
 
     titleLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-      local scale = getReadyScale()
-      if not scale then return end
-      if apply(scale) and opts.onResized then
-        opts.onResized()
+      if getReadyScale() and isItemVisibleForMeasure() then
+        scheduleItemRefresh()
+      else
+        itemRecord.dirty = true
+      end
+    end)
+
+    titleLabel:GetPropertyChangedSignal("Text"):Connect(function()
+      lastTitleText = titleLabel.Text or ""
+      titleLiveFloor = 0
+      itemRecord.dirty = true
+      if opts.sectionRecord then
+        opts.sectionRecord.dirty = true
+      end
+      scheduleItemRefresh()
+    end)
+
+    contentLabel:GetPropertyChangedSignal("Text"):Connect(function()
+      lastContentText = contentLabel.Text or ""
+      contentLiveFloor = 0
+      itemRecord.dirty = true
+      if opts.sectionRecord then
+        opts.sectionRecord.dirty = true
+      end
+      scheduleItemRefresh()
+    end)
+
+    titleLabel:GetPropertyChangedSignal("TextBounds"):Connect(function()
+      checkLiveTextBounds(titleLabel, true)
+    end)
+
+    contentLabel:GetPropertyChangedSignal("TextBounds"):Connect(function()
+      checkLiveTextBounds(contentLabel, false)
+    end)
+
+    itemFrame.Destroying:Connect(function()
+      removeFromList(allCardItems, itemRecord)
+      if tabEntry and tabEntry.items then
+        removeFromList(tabEntry.items, itemRecord)
+      end
+      if opts.sectionRecord and opts.sectionRecord.items then
+        removeFromList(opts.sectionRecord.items, itemRecord)
       end
     end)
 
     return function()
-      local changed = apply(getReadyScale())
-      if changed and opts.onResized then
-        opts.onResized()
-      end
+      apply(false, false)
     end
   end
 
@@ -2276,6 +2745,132 @@ function Speed_Library:CreateWindow(Config)
     end
   end
 
+  local function markAllItemsDirty()
+    for _, rec in ipairs(allCardItems) do
+      rec.dirty = true
+    end
+    for _, sec in ipairs(allSections) do
+      sec.dirty = true
+    end
+  end
+
+  local function reflowTab(targetOrder, opts)
+    local entry = tabEntries[targetOrder]
+    if not entry or not entry.page or not entry.page.Parent then
+      return
+    end
+    local force = opts and opts.force == true
+    local preOpenFallback = opts and opts.preOpenFallback == true
+    local instantSections = (opts == nil) or (opts.instantSections ~= false)
+
+    local touchedSections = {}
+    for _, itemRec in ipairs(entry.items) do
+      if itemRec.frame and itemRec.frame.Parent then
+        if force or itemRec.dirty then
+          local changed = itemRec.refresh(preOpenFallback, true)
+          if (changed or itemRec.dirty) and itemRec.sectionRecord then
+            touchedSections[itemRec.sectionRecord] = true
+          end
+        end
+      end
+    end
+
+    for _, secRec in ipairs(entry.sections) do
+      if secRec.frame and secRec.frame.Parent then
+        if force or secRec.dirty or touchedSections[secRec] then
+          secRec.dirty = false
+          if secRec.isOpen() then
+            secRec.update(not instantSections, true)
+          end
+        end
+      end
+    end
+
+    if entry.updateCanvas then
+      entry.updateCanvas(false)
+    end
+  end
+
+  local function reflowAllVisible(opts)
+    if not DropShadowHolder or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
+      return
+    end
+    reflowTab(activeTabOrder, opts)
+    for _, optRec in ipairs(allDropdownOptions) do
+      if optRec.frame and optRec.frame.Parent and optRec.refresh then
+        optRec.refresh()
+      end
+    end
+    refreshAllScrollFrames()
+  end
+
+  local function stopPostOpenReflow()
+    if postOpenConn then
+      postOpenConn:Disconnect()
+      postOpenConn = nil
+    end
+  end
+
+  local function stopTabReflow()
+    if tabReflowConn then
+      tabReflowConn:Disconnect()
+      tabReflowConn = nil
+    end
+  end
+
+  local function scheduleTabReflow(targetOrder)
+    stopTabReflow()
+    if not isWindowOpen or not DropShadowHolder or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
+      return
+    end
+    if getReadyScale() then
+      reflowTab(targetOrder, { force = false, instantSections = true })
+    end
+    local framesLeft = 2
+    tabReflowConn = RunService.RenderStepped:Connect(function()
+      if not DropShadowHolder or not DropShadowHolder.Parent or activeTabOrder ~= targetOrder then
+        stopTabReflow()
+        return
+      end
+      if not isWindowOpen or not DropShadowHolder.Visible then
+        stopTabReflow()
+        return
+      end
+      local scale = getReadyScale()
+      if not scale then
+        return
+      end
+      framesLeft -= 1
+      reflowTab(targetOrder, { force = (framesLeft == 1), instantSections = true })
+      if framesLeft <= 0 then
+        stopTabReflow()
+      end
+    end)
+  end
+
+  scheduleTabReflowRef = scheduleTabReflow
+
+  local function scheduleGlobalReflow()
+    if globalReflowQueued then
+      return
+    end
+    globalReflowQueued = true
+    task.defer(function()
+      globalReflowQueued = false
+      if not DropShadowHolder or not DropShadowHolder.Parent then
+        return
+      end
+      if not isWindowOpen or not DropShadowHolder.Visible or activeWindowTween ~= nil then
+        return
+      end
+      if not getReadyScale() then
+        return
+      end
+      RecalcTabHeight()
+      reflowAllVisible({ force = true, instantSections = true })
+    end)
+  end
+
   local function applyProportionalScroll()
     local wasRestoring = isRestoringScroll
     isRestoringScroll = true
@@ -2297,7 +2892,10 @@ function Speed_Library:CreateWindow(Config)
           elseif savedPos.Y > 0 and currentScale > 0 then
             targetY = savedPos.Y * currentScale
           end
-          scrollFrame.CanvasPosition = Vector2.new(targetX, targetY)
+          scrollFrame.CanvasPosition = Vector2.new(
+            math.clamp(targetX, 0, curMax.X),
+            math.clamp(targetY, 0, curMax.Y)
+          )
         end
       end
     end
@@ -2307,9 +2905,21 @@ function Speed_Library:CreateWindow(Config)
   local function applyExactScroll()
     local wasRestoring = isRestoringScroll
     isRestoringScroll = true
+    local currentScale = MainScale and MainScale.Scale or targetWindowScale
     for scrollFrame, entry in pairs(trackedScrollFrames) do
-      if scrollFrame and scrollFrame.Parent and scrollFrame.Visible and scrollFrame.CanvasPosition ~= entry.pos then
-        scrollFrame.CanvasPosition = entry.pos
+      if scrollFrame and scrollFrame.Parent and scrollFrame.Visible then
+        local desiredPos = entry.pos
+        if currentScale ~= 1 and currentScale > 0 then
+          desiredPos = desiredPos * currentScale
+        end
+        local curMax = getMaxScroll(scrollFrame)
+        local clamped = Vector2.new(
+          math.clamp(desiredPos.X, 0, curMax.X),
+          math.clamp(desiredPos.Y, 0, curMax.Y)
+        )
+        if scrollFrame.CanvasPosition ~= clamped then
+          scrollFrame.CanvasPosition = clamped
+        end
       end
     end
     isRestoringScroll = wasRestoring
@@ -2362,6 +2972,14 @@ function Speed_Library:CreateWindow(Config)
 
   local function cleanupWindowConnections()
     stopWindowAnimTracking()
+    stopPostOpenReflow()
+    stopTabReflow()
+    if viewportConn then
+      pcall(function()
+        viewportConn:Disconnect()
+      end)
+      viewportConn = nil
+    end
     for _, conn in ipairs(windowConnections) do
       if conn and conn.Connected then
         pcall(function()
@@ -2370,20 +2988,53 @@ function Speed_Library:CreateWindow(Config)
       end
     end
     windowConnections = {}
+    table.clear(allCardItems)
+    table.clear(allSections)
+    table.clear(allDropdownOptions)
+    table.clear(trackedScrollFrames)
+    table.clear(tabEntries)
   end
 
   SpeedHubXGui.Destroying:Connect(cleanupWindowConnections)
 
-  local cam = workspace.CurrentCamera
-  if cam then
-    trackWindowConn(cam:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+  local function bindCameraViewport(camObj)
+    if viewportConn then
+      pcall(function()
+        viewportConn:Disconnect()
+      end)
+      viewportConn = nil
+    end
+    if not camObj then
+      return
+    end
+    viewportConn = camObj:GetPropertyChangedSignal("ViewportSize"):Connect(function()
       targetWindowScale = getTargetWindowScale()
+      markAllItemsDirty()
       if isWindowOpen and DropShadowHolder.Visible and activeWindowTween == nil and MainScale then
         MainScale.Scale = targetWindowScale
-        RecalcTabHeight()
-        refreshAllScrollFrames()
+        scheduleGlobalReflow()
       end
-    end))
+    end)
+  end
+
+  bindCameraViewport(workspace.CurrentCamera)
+  trackWindowConn(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    bindCameraViewport(workspace.CurrentCamera)
+    targetWindowScale = getTargetWindowScale()
+    markAllItemsDirty()
+    if isWindowOpen and DropShadowHolder.Visible and activeWindowTween == nil and MainScale then
+      MainScale.Scale = targetWindowScale
+      scheduleGlobalReflow()
+    end
+  end))
+
+  if MainScale then
+    MainScale:GetPropertyChangedSignal("Scale"):Connect(function()
+      if isWindowOpen and DropShadowHolder.Visible and activeWindowTween == nil and getReadyScale() then
+        markAllItemsDirty()
+        scheduleGlobalReflow()
+      end
+    end)
   end
 
   ScrollTab.ChildAdded:Connect(UpdateSize)
@@ -2394,14 +3045,38 @@ function Speed_Library:CreateWindow(Config)
     if activeWindowTween == initTween then
       activeWindowTween = nil
     end
-    if state == Enum.PlaybackState.Completed then
+    if state == Enum.PlaybackState.Completed and isWindowOpen and DropShadowHolder.Visible then
+      MainScale.Scale = targetWindowScale
       RecalcTabHeight()
-      refreshAllScrollFrames()
+      reflowAllVisible({ force = true, instantSections = true })
+      local initToken = windowAnimToken
+      stopPostOpenReflow()
+      local settleFrames = 2
+      postOpenConn = RunService.RenderStepped:Connect(function()
+        if not DropShadowHolder or not DropShadowHolder.Parent or windowAnimToken ~= initToken then
+          stopPostOpenReflow()
+          return
+        end
+        if not isWindowOpen or activeWindowTween ~= nil then
+          stopPostOpenReflow()
+          return
+        end
+        settleFrames -= 1
+        RecalcTabHeight()
+        reflowAllVisible({ force = (settleFrames == 1), instantSections = true })
+        if settleFrames <= 0 then
+          stopPostOpenReflow()
+        end
+      end)
     end
   end)
 
   local function closeWindow()
     if not isWindowOpen and not DropShadowHolder.Visible then return end
+    windowAnimToken += 1
+    local myToken = windowAnimToken
+    stopPostOpenReflow()
+    stopTabReflow()
     if closeDropdownRef then
       closeDropdownRef()
     end
@@ -2422,7 +3097,7 @@ function Speed_Library:CreateWindow(Config)
     startWindowAnimTracking()
     closeTween:Play()
     closeTween.Completed:Connect(function(state)
-      if activeWindowTween ~= closeTween then return end
+      if activeWindowTween ~= closeTween or windowAnimToken ~= myToken then return end
       activeWindowTween = nil
       stopWindowAnimTracking()
       if state ~= Enum.PlaybackState.Completed then return end
@@ -2434,6 +3109,10 @@ function Speed_Library:CreateWindow(Config)
 
   local function openWindow()
     if isWindowOpen and DropShadowHolder.Visible then return end
+    windowAnimToken += 1
+    local myToken = windowAnimToken
+    stopPostOpenReflow()
+    stopTabReflow()
     isWindowOpen = true
     isRestoringScroll = true
     if activeWindowTween then
@@ -2445,31 +3124,42 @@ function Speed_Library:CreateWindow(Config)
     targetWindowScale = getTargetWindowScale()
     MainScale.Scale = targetWindowScale * 0.94
     DropShadowHolder.Visible = true
-    selectTab(activeTabOrder, true)
+    selectTab(activeTabOrder, true, true)
+    reflowTab(activeTabOrder, { force = false, preOpenFallback = true, instantSections = true })
     local tweenInfo = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
     local openTween = TweenService:Create(MainScale, tweenInfo, { Scale = targetWindowScale })
     activeWindowTween = openTween
     startWindowAnimTracking()
     openTween:Play()
     openTween.Completed:Connect(function(state)
-      if activeWindowTween ~= openTween then return end
+      if activeWindowTween ~= openTween or windowAnimToken ~= myToken then return end
       activeWindowTween = nil
       stopWindowAnimTracking()
       if state ~= Enum.PlaybackState.Completed then return end
-      selectTab(activeTabOrder, true)
+      MainScale.Scale = targetWindowScale
+      selectTab(activeTabOrder, true, true)
       RecalcTabHeight()
-      refreshAllScrollFrames()
+      reflowAllVisible({ force = true, instantSections = true })
       applyExactScroll()
-      local postConn
-      postConn = RunService.RenderStepped:Connect(function()
-        postConn:Disconnect()
-        if not DropShadowHolder or not DropShadowHolder.Parent then return end
-        if not isWindowOpen or activeWindowTween ~= nil then return end
-        selectTab(activeTabOrder, true)
+      stopPostOpenReflow()
+      local settleFrames = 2
+      postOpenConn = RunService.RenderStepped:Connect(function()
+        if not DropShadowHolder or not DropShadowHolder.Parent or windowAnimToken ~= myToken then
+          stopPostOpenReflow()
+          return
+        end
+        if not isWindowOpen or activeWindowTween ~= nil then
+          stopPostOpenReflow()
+          return
+        end
+        settleFrames -= 1
         RecalcTabHeight()
-        refreshAllScrollFrames()
+        reflowAllVisible({ force = (settleFrames == 1), instantSections = true })
         applyExactScroll()
-        isRestoringScroll = false
+        if settleFrames <= 0 then
+          stopPostOpenReflow()
+          isRestoringScroll = false
+        end
       end)
     end)
     if Open_Close.Visible then Open_Close.Visible = false end
@@ -2770,10 +3460,20 @@ function Speed_Library:CreateWindow(Config)
     end
     local activePage = dropdownPages[targetOrder]
     if activePage and activePage.Parent then
-      local scrollEntry = trackedScrollFrames[activePage]
-      if scrollEntry and scrollEntry.refreshFn then
-        task.defer(scrollEntry.refreshFn)
-      end
+      task.defer(function()
+        if not activePage or not activePage.Parent or not activePage.Visible then
+          return
+        end
+        for _, optRec in ipairs(allDropdownOptions) do
+          if optRec.page == activePage and optRec.frame and optRec.frame.Parent and optRec.refresh then
+            optRec.refresh()
+          end
+        end
+        local scrollEntry = trackedScrollFrames[activePage]
+        if scrollEntry and scrollEntry.refreshFn then
+          scrollEntry.refreshFn()
+        end
+      end)
     end
   end
 
@@ -2801,21 +3501,78 @@ function Speed_Library:CreateWindow(Config)
       Parent = LayersFolder
     })
 
-    Custom:Create("UIListLayout", {
+    local ScrolListLayout = Custom:Create("UIListLayout", {
       Padding = UDim.new(0, 4),
       SortOrder = Enum.SortOrder.LayoutOrder,
       Parent = ScrolLayers
     })
 
-    Custom:Create("UIPadding", {
+    local ScrolPadding = Custom:Create("UIPadding", {
       PaddingLeft = UDim.new(0, 1),
       PaddingRight = UDim.new(0, 4),
       PaddingTop = UDim.new(0, 1),
-      PaddingBottom = UDim.new(0, 2),
+      PaddingBottom = UDim.new(0, 4),
       Parent = ScrolLayers
     })
 
-    registerScrollFrame(ScrolLayers)
+    local tabSections = {}
+    local tabItems = {}
+    local sectionByFrame = {}
+
+    local function UpdateTabCanvasSize(useLiveLayout)
+      if not ScrolLayers or not ScrolLayers.Parent then
+        return
+      end
+      local padTop = ScrolPadding.PaddingTop.Offset
+      local padBottom = ScrolPadding.PaddingBottom.Offset
+      local listPad = ScrolListLayout.Padding.Offset
+
+      local manualY = 0
+      local visibleCount = 0
+      local anyAnimating = false
+      for _, child in ipairs(ScrolLayers:GetChildren()) do
+        if child:IsA("GuiObject") and child.Visible then
+          local secRec = sectionByFrame[child]
+          local childH = child.Size.Y.Offset
+          if secRec then
+            childH = secRec.getTargetHeight()
+            if secRec.isAnimating() then
+              anyAnimating = true
+            end
+          end
+          manualY += childH
+          visibleCount += 1
+        end
+      end
+
+      if visibleCount > 1 then
+        manualY += (visibleCount - 1) * listPad
+      end
+
+      local contentY = manualY
+      if useLiveLayout and not anyAnimating then
+        local scale = getReadyScale()
+        if scale and ScrolLayers.Visible then
+          local absY = math.ceil(ScrolListLayout.AbsoluteContentSize.Y / scale)
+          if absY > contentY then
+            contentY = absY
+          end
+        end
+      end
+
+      local targetCanvasY = (visibleCount > 0) and (contentY + padTop + padBottom + 4) or 0
+      if ScrolLayers.CanvasSize.Y.Offset ~= targetCanvasY then
+        ScrolLayers.CanvasSize = UDim2.new(0, 0, 0, targetCanvasY)
+      end
+    end
+
+    ScrolListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+      UpdateTabCanvasSize(true)
+    end)
+
+    registerScrollFrame(ScrolLayers, function()
+      UpdateTabCanvasSize(false)
+    end)
 
     local Tab = Custom:Create("Frame", {
       BackgroundColor3 = tabOrder == 0 and Theme.TabActiveBg or Theme.TabHoverBg,
@@ -2890,11 +3647,14 @@ function Speed_Library:CreateWindow(Config)
       nameLabel = TabNameLabel,
       iconLabel = TabIconLabel,
       tweens = {},
+      items = tabItems,
+      sections = tabSections,
+      updateCanvas = UpdateTabCanvasSize
     }
     tabEntries[tabOrder] = tabEntry
 
     if tabOrder == 0 then
-      selectTab(0, true)
+      selectTab(0, true, true)
     end
 
     TabButton.MouseEnter:Connect(function()
@@ -3030,7 +3790,7 @@ function Speed_Library:CreateWindow(Config)
         ClipsDescendants = true,
         LayoutOrder = 1,
         Position = UDim2.new(0.5, 0, 0, 38),
-        Size = UDim2.new(1, 0, 0, 100),
+        Size = UDim2.new(1, 0, 0, 0),
         Name = "SectionAdd"
       }, Section)
 
@@ -3038,78 +3798,231 @@ function Speed_Library:CreateWindow(Config)
         CornerRadius = UDim.new(0, 2)
       }, SectionAdd)
 
-      Custom:Create("UIListLayout", {
+      local SectionListLayout = Custom:Create("UIListLayout", {
         Padding = UDim.new(0, 4),
         SortOrder = Enum.SortOrder.LayoutOrder
       }, SectionAdd)
 
-      Custom:Create("UIPadding", {
+      local SectionPadding = Custom:Create("UIPadding", {
         PaddingLeft = UDim.new(0, 1),
         PaddingRight = UDim.new(0, 1),
         PaddingTop = UDim.new(0, 1),
-        PaddingBottom = UDim.new(0, 1),
+        PaddingBottom = UDim.new(0, 2),
       }, SectionAdd)
 
-      local function UpdateSizeScroll()
-        local OffsetY = 0
+      local activeSectionTweens = {}
+      local sectionTargetHeight = 30
+      local sectionUpdateQueued = false
+      local sectionAnimCount = 0
+      local sectionAnimating = false
 
-        for _, child in pairs(ScrolLayers:GetChildren()) do
-          if child:IsA("GuiObject") then
-            OffsetY = OffsetY + 4 + child.Size.Y.Offset
+      local function computeSectionAddHeight(useLiveLayout)
+        local padTop = SectionPadding.PaddingTop.Offset
+        local padBottom = SectionPadding.PaddingBottom.Offset
+        local listPad = SectionListLayout.Padding.Offset
+        local manualY = 0
+        local visibleCount = 0
+
+        for _, v in ipairs(SectionAdd:GetChildren()) do
+          if v:IsA("GuiObject") and v.Visible then
+            manualY += v.Size.Y.Offset
+            visibleCount += 1
           end
         end
 
-        ScrolLayers.CanvasSize = UDim2.new(0, 0, 0, OffsetY)
-      end
+        if visibleCount == 0 then
+          return 0
+        end
 
-      local function UpdateSizeSection()
-        if OpenSection then
-          local SectionSizeYWitdh = 38
+        if visibleCount > 1 then
+          manualY += (visibleCount - 1) * listPad
+        end
 
-          for _, v in pairs(SectionAdd:GetChildren()) do
-            if v:IsA("GuiObject") then
-              SectionSizeYWitdh = SectionSizeYWitdh + v.Size.Y.Offset + 4
+        local contentY = manualY
+        if useLiveLayout then
+          local scale = getReadyScale()
+          if scale and ScrolLayers.Visible and OpenSection then
+            local absY = math.ceil(SectionListLayout.AbsoluteContentSize.Y / scale)
+            if absY > contentY then
+              contentY = absY
             end
           end
-
-          local secTween = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-          TweenService:Create(FeatureFrame, secTween, { Rotation = 90 }):Play()
-          TweenService:Create(Section, secTween, { Size = UDim2.new(1, 0, 0, SectionSizeYWitdh) }):Play()
-          TweenService:Create(SectionAdd, secTween, { Size = UDim2.new(1, 0, 0, SectionSizeYWitdh - 38) }):Play()
-          TweenService:Create(SectionDecideFrame, secTween, { Size = UDim2.new(1, 0, 0, 1) }):Play()
-
-          UpdateSizeScroll()
-          task.delay(0.17, UpdateSizeScroll)
         end
+
+        return contentY + padTop + padBottom + 2
       end
+
+      local function applySectionSize(animate, useLiveLayout)
+        if not Section or not Section.Parent then
+          return
+        end
+        cancelTweens(activeSectionTweens)
+        sectionAnimating = false
+
+        if not OpenSection then
+          sectionTargetHeight = 30
+          if animate then
+            sectionAnimating = true
+            local secTween = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            local t1 = TweenService:Create(FeatureFrame, secTween, { Rotation = 0 })
+            local t2 = TweenService:Create(Section, secTween, { Size = UDim2.new(1, 0, 0, 30) })
+            local t3 = TweenService:Create(SectionAdd, secTween, { Size = UDim2.new(1, 0, 0, 0) })
+            local t4 = TweenService:Create(SectionDecideFrame, secTween, { Size = UDim2.new(0, 0, 0, 1) })
+            activeSectionTweens = { t1, t2, t3, t4 }
+            sectionAnimCount += 1
+            local myAnim = sectionAnimCount
+            t2.Completed:Connect(function()
+              if sectionAnimCount == myAnim then
+                table.clear(activeSectionTweens)
+                sectionAnimating = false
+                UpdateTabCanvasSize(false)
+              end
+            end)
+            t1:Play()
+            t2:Play()
+            t3:Play()
+            t4:Play()
+          else
+            FeatureFrame.Rotation = 0
+            Section.Size = UDim2.new(1, 0, 0, 30)
+            SectionAdd.Size = UDim2.new(1, 0, 0, 0)
+            SectionDecideFrame.Size = UDim2.new(0, 0, 0, 1)
+          end
+          UpdateTabCanvasSize(false)
+          return
+        end
+
+        local addH = computeSectionAddHeight(useLiveLayout)
+        local totalH = 38 + addH
+        sectionTargetHeight = totalH
+
+        if animate then
+          sectionAnimating = true
+          local secTween = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+          local t1 = TweenService:Create(FeatureFrame, secTween, { Rotation = 90 })
+          local t2 = TweenService:Create(Section, secTween, { Size = UDim2.new(1, 0, 0, totalH) })
+          local t3 = TweenService:Create(SectionAdd, secTween, { Size = UDim2.new(1, 0, 0, addH) })
+          local t4 = TweenService:Create(SectionDecideFrame, secTween, { Size = UDim2.new(1, 0, 0, 1) })
+          activeSectionTweens = { t1, t2, t3, t4 }
+          sectionAnimCount += 1
+          local myAnim = sectionAnimCount
+          t2.Completed:Connect(function(state)
+            if sectionAnimCount == myAnim then
+              table.clear(activeSectionTweens)
+              sectionAnimating = false
+              if state == Enum.PlaybackState.Completed and OpenSection and Section and Section.Parent then
+                local settledH = computeSectionAddHeight(true)
+                if SectionAdd.Size.Y.Offset ~= settledH then
+                  sectionTargetHeight = 38 + settledH
+                  Section.Size = UDim2.new(1, 0, 0, sectionTargetHeight)
+                  SectionAdd.Size = UDim2.new(1, 0, 0, settledH)
+                end
+              end
+              UpdateTabCanvasSize(false)
+            end
+          end)
+          t1:Play()
+          t2:Play()
+          t3:Play()
+          t4:Play()
+        else
+          FeatureFrame.Rotation = 90
+          Section.Size = UDim2.new(1, 0, 0, totalH)
+          SectionAdd.Size = UDim2.new(1, 0, 0, addH)
+          SectionDecideFrame.Size = UDim2.new(1, 0, 0, 1)
+        end
+
+        UpdateTabCanvasSize(false)
+      end
+
+      local function UpdateSizeSection(animate, immediate)
+        if not OpenSection and not animate then
+          return
+        end
+        if animate or immediate then
+          sectionUpdateQueued = false
+          applySectionSize(animate == true, false)
+          return
+        end
+        if sectionAnimating then
+          sectionRecord.dirty = true
+          return
+        end
+        if sectionUpdateQueued then
+          return
+        end
+        sectionUpdateQueued = true
+        task.defer(function()
+          sectionUpdateQueued = false
+          if OpenSection and not sectionAnimating and Section and Section.Parent then
+            applySectionSize(false, false)
+          end
+        end)
+      end
+
+      local sectionRecord = {
+        tabOrder = tabOrder,
+        frame = Section,
+        contentFrame = SectionAdd,
+        items = {},
+        dirty = true,
+        isOpen = function()
+          return OpenSection
+        end,
+        isAnimating = function()
+          return sectionAnimating
+        end,
+        getTargetHeight = function()
+          return sectionTargetHeight
+        end,
+        update = UpdateSizeSection
+      }
+      table.insert(allSections, sectionRecord)
+      table.insert(tabSections, sectionRecord)
+      sectionByFrame[Section] = sectionRecord
+
+      Section.Destroying:Connect(function()
+        sectionByFrame[Section] = nil
+        removeFromList(allSections, sectionRecord)
+        removeFromList(tabSections, sectionRecord)
+      end)
 
       local function ToggleSection()
         CircleClick(SectionButton, Player:GetMouse().X, Player:GetMouse().Y)
-        local secTween = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
         if OpenSection then
-          TweenService:Create(FeatureFrame, secTween, { Rotation = 0 }):Play()
-          TweenService:Create(Section, secTween, { Size = UDim2.new(1, 0, 0, 30) }):Play()
-          TweenService:Create(SectionDecideFrame, secTween, { Size = UDim2.new(0, 0, 0, 1) }):Play()
-
           OpenSection = false
-          UpdateSizeScroll()
-          task.delay(0.17, UpdateSizeScroll)
+          applySectionSize(true, false)
         else
           OpenSection = true
-          UpdateSizeSection()
+          for _, itemRec in ipairs(sectionRecord.items) do
+            if itemRec.frame and itemRec.frame.Parent then
+              itemRec.refresh(false, true)
+            end
+          end
+          applySectionSize(true, false)
         end
       end
 
       SectionButton.Activated:Connect(ToggleSection)
-      SectionAdd.ChildAdded:Connect(UpdateSizeSection)
-      SectionAdd.ChildRemoved:Connect(UpdateSizeSection)
+      SectionAdd.ChildAdded:Connect(function()
+        UpdateSizeSection(false, false)
+      end)
+      SectionAdd.ChildRemoved:Connect(function()
+        UpdateSizeSection(false, false)
+      end)
+      SectionListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        if OpenSection and not sectionAnimating and getReadyScale() and ScrolLayers.Visible then
+          local liveAddH = computeSectionAddHeight(true)
+          if liveAddH ~= SectionAdd.Size.Y.Offset then
+            sectionTargetHeight = 38 + liveAddH
+            Section.Size = UDim2.new(1, 0, 0, sectionTargetHeight)
+            SectionAdd.Size = UDim2.new(1, 0, 0, liveAddH)
+            UpdateTabCanvasSize(false)
+          end
+        end
+      end)
 
-      if OpenSection then
-        UpdateSizeSection()
-      else
-        UpdateSizeScroll()
-      end
+      applySectionSize(false, false)
 
       local Item, ItemCount = {}, 0
       function Item:AddParagraph(Config)
@@ -3130,13 +4043,14 @@ function Speed_Library:CreateWindow(Config)
           Text = Title,
           TextColor3 = Theme.TextPrimary,
           TextSize = 14,
+          LineHeight = 1.05,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -20, 0, 14),
+          Position = UDim2.new(0, 10, 0, CARD_PAD_TOP),
+          Size = UDim2.new(1, -20, 0, 16),
           Name = "ParagraphTitle",
         }, Paragraph)
 
@@ -3145,35 +4059,49 @@ function Speed_Library:CreateWindow(Config)
           Text = Content,
           TextColor3 = Theme.TextSecondary,
           TextSize = 13,
+          LineHeight = 1.08,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 26),
-          Size = UDim2.new(1, -20, 0, 14),
+          Position = UDim2.new(0, 10, 0, 27),
+          Size = UDim2.new(1, -20, 0, 17),
           Name = "ParagraphContent",
         }, Paragraph)
 
         local refreshParagraph = bindItemResize(Paragraph, ParagraphTitle, ParagraphContent, {
           widthOffset = -20,
           minContentHeight = 14,
-          contentGap = 3,
+          contentGap = 2,
           hideWhenEmpty = true,
-          emptyFrameHeight = 32,
+          emptyFrameHeight = 34,
+          minFrameHeight = 40,
+          tabOrder = tabOrder,
+          tabPage = ScrolLayers,
+          sectionRecord = sectionRecord,
           onResized = UpdateSizeSection
         })
 
         function SettingFuncs:Set(NewConfig)
-          local NewTitle = NewConfig[1] or NewConfig.Title
-          local NewContent = NewConfig[2] or NewConfig.Content
+          if type(NewConfig) ~= "table" then
+            return
+          end
+          local NewTitle = NewConfig[1]
+          if NewTitle == nil then
+            NewTitle = NewConfig.Title
+          end
+          local NewContent = NewConfig[2]
+          if NewContent == nil then
+            NewContent = NewConfig.Content
+          end
 
           if NewTitle ~= nil then
-            ParagraphTitle.Text = NewTitle
+            ParagraphTitle.Text = tostring(NewTitle)
           end
           if NewContent ~= nil then
-            ParagraphContent.Text = NewContent
+            ParagraphContent.Text = tostring(NewContent)
           end
 
           refreshParagraph()
@@ -3256,7 +4184,7 @@ function Speed_Library:CreateWindow(Config)
 
         ItemCount += 1
         return LineFuncs
-     end
+      end
 
       function Item:AddButton(Config)
         local Title = Config[1] or Config.Title or ""
@@ -3268,7 +4196,7 @@ function Speed_Library:CreateWindow(Config)
         local Button = Custom:Create("Frame", {
           Name = "Button",
           LayoutOrder = ItemCount,
-          Size = UDim2.new(1, 0, 0, 35)
+          Size = UDim2.new(1, 0, 0, 42)
         }, SectionAdd)
 
         local buttonStroke = Custom:ApplyCardStyle(Button, 6)
@@ -3279,13 +4207,14 @@ function Speed_Library:CreateWindow(Config)
           Text = Title,
           TextColor3 = Theme.TextPrimary,
           TextSize = 14,
+          LineHeight = 1.05,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -100, 0, 14)
+          Position = UDim2.new(0, 10, 0, CARD_PAD_TOP),
+          Size = UDim2.new(1, -54, 0, 16)
         }, Button)
 
         local ButtonContent = Custom:Create("TextLabel", {
@@ -3294,20 +4223,28 @@ function Speed_Library:CreateWindow(Config)
           Text = Content,
           TextColor3 = Theme.TextSecondary,
           TextSize = 13,
+          LineHeight = 1.08,
           TextTransparency = 0,
+          TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
-          TextYAlignment = Enum.TextYAlignment.Bottom,
+          TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 24),
-          Size = UDim2.new(1, -100, 0, 13)
+          Position = UDim2.new(0, 10, 0, 27),
+          Size = UDim2.new(1, -54, 0, 17)
         }, Button)
 
-        ButtonContent.TextWrapped = true
         bindItemResize(Button, ButtonTitle, ButtonContent, {
-          widthOffset = -100,
-          minContentHeight = 12,
-          contentGap = 0,
+          widthOffset = -54,
+          minContentHeight = 14,
+          contentGap = 2,
+          hideWhenEmpty = true,
+          centerTitleWhenEmpty = true,
+          emptyFrameHeight = 38,
+          minFrameHeight = 42,
+          tabOrder = tabOrder,
+          tabPage = ScrolLayers,
+          sectionRecord = sectionRecord,
           onResized = UpdateSizeSection
         })
 
@@ -3365,7 +4302,7 @@ function Speed_Library:CreateWindow(Config)
         local Toggle = Custom:Create("Frame", {
           Name = "Toggle",
           LayoutOrder = ItemCount,
-          Size = UDim2.new(1, 0, 0, 35)
+          Size = UDim2.new(1, 0, 0, 42)
         }, SectionAdd)
 
         local toggleStroke = Custom:ApplyCardStyle(Toggle, 6)
@@ -3375,14 +4312,15 @@ function Speed_Library:CreateWindow(Config)
           Font = Fonts.Bold,
           Text = Title,
           TextSize = 14,
+          LineHeight = 1.05,
           TextWrapped = true,
           TextColor3 = Theme.TextPrimary,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -100, 0, 14)
+          Position = UDim2.new(0, 10, 0, CARD_PAD_TOP),
+          Size = UDim2.new(1, -64, 0, 16)
         }, Toggle)
 
         local ToggleContent = Custom:Create("TextLabel", {
@@ -3390,21 +4328,29 @@ function Speed_Library:CreateWindow(Config)
           Font = Fonts.Medium,
           Text = Content,
           TextSize = 13,
+          LineHeight = 1.08,
           TextColor3 = Theme.TextSecondary,
           TextTransparency = 0,
+          TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
-          TextYAlignment = Enum.TextYAlignment.Bottom,
+          TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 24),
-          Size = UDim2.new(1, -100, 0, 13)
+          Position = UDim2.new(0, 10, 0, 27),
+          Size = UDim2.new(1, -64, 0, 17)
         }, Toggle)
 
-        ToggleContent.TextWrapped = true
         bindItemResize(Toggle, ToggleTitle, ToggleContent, {
-          widthOffset = -100,
-          minContentHeight = 12,
-          contentGap = 0,
+          widthOffset = -64,
+          minContentHeight = 14,
+          contentGap = 2,
+          hideWhenEmpty = true,
+          centerTitleWhenEmpty = true,
+          emptyFrameHeight = 36,
+          minFrameHeight = 42,
+          tabOrder = tabOrder,
+          tabPage = ScrolLayers,
+          sectionRecord = sectionRecord,
           onResized = UpdateSizeSection
         })
 
@@ -3512,13 +4458,14 @@ function Speed_Library:CreateWindow(Config)
           Text = Title,
           TextColor3 = Theme.TextPrimary,
           TextSize = 14,
+          LineHeight = 1.05,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -214, 0, 14),
+          Position = UDim2.new(0, 10, 0, CARD_PAD_TOP),
+          Size = UDim2.new(1, -212, 0, 16),
           Name = "SliderTitle",
         }, Slider)
 
@@ -3527,26 +4474,30 @@ function Speed_Library:CreateWindow(Config)
           Text = Content,
           TextColor3 = Theme.TextSecondary,
           TextSize = 13,
+          LineHeight = 1.08,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 26),
-          Size = UDim2.new(1, -214, 0, 14),
+          Position = UDim2.new(0, 10, 0, 27),
+          Size = UDim2.new(1, -212, 0, 17),
           Name = "SliderContent",
         }, Slider)
 
         SliderContent.Visible = (Content ~= "")
         bindItemResize(Slider, SliderTitle, SliderContent, {
-          widthOffset = -214,
+          widthOffset = -212,
           minContentHeight = 14,
-          contentGap = 3,
+          contentGap = 2,
           hideWhenEmpty = true,
           emptyFrameHeight = 42,
           minFrameHeight = 48,
           centerTitleWhenEmpty = true,
+          tabOrder = tabOrder,
+          tabPage = ScrolLayers,
+          sectionRecord = sectionRecord,
           onResized = UpdateSizeSection
         })
 
@@ -3777,7 +4728,7 @@ function Speed_Library:CreateWindow(Config)
 
         local Input = Custom:Create("Frame", {
           LayoutOrder = ItemCount,
-          Size = UDim2.new(1, 0, 0, 35),
+          Size = UDim2.new(1, 0, 0, 44),
           Name = "Input",
         }, SectionAdd)
 
@@ -3788,13 +4739,14 @@ function Speed_Library:CreateWindow(Config)
           Text = Title,
           TextColor3 = Theme.TextPrimary,
           TextSize = 14,
+          LineHeight = 1.05,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -180, 0, 14),
+          Position = UDim2.new(0, 10, 0, CARD_PAD_TOP),
+          Size = UDim2.new(1, -178, 0, 16),
           Name = "InputTitle",
         }, Input)
 
@@ -3803,22 +4755,30 @@ function Speed_Library:CreateWindow(Config)
           Text = Content,
           TextColor3 = Theme.TextSecondary,
           TextSize = 13,
+          LineHeight = 1.08,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
-          TextYAlignment = Enum.TextYAlignment.Bottom,
+          TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 24),
-          Size = UDim2.new(1, -180, 0, 13),
+          Position = UDim2.new(0, 10, 0, 27),
+          Size = UDim2.new(1, -178, 0, 17),
           Name = "InputContent",
           Parent = Input
         })
 
         bindItemResize(Input, InputTitle, InputContent, {
-          widthOffset = -180,
-          minContentHeight = 12,
-          contentGap = 0,
+          widthOffset = -178,
+          minContentHeight = 14,
+          contentGap = 2,
+          hideWhenEmpty = true,
+          centerTitleWhenEmpty = true,
+          emptyFrameHeight = 44,
+          minFrameHeight = 44,
+          tabOrder = tabOrder,
+          tabPage = ScrolLayers,
+          sectionRecord = sectionRecord,
           onResized = UpdateSizeSection
         })
 
@@ -3882,7 +4842,7 @@ function Speed_Library:CreateWindow(Config)
 
         local Dropdown = Custom:Create("Frame", {
           LayoutOrder = ItemCount,
-          Size = UDim2.new(1, 0, 0, 35),
+          Size = UDim2.new(1, 0, 0, 44),
           Name = "Dropdown"
         }, SectionAdd)
 
@@ -3902,13 +4862,14 @@ function Speed_Library:CreateWindow(Config)
           Text = Title,
           TextColor3 = Theme.TextPrimary,
           TextSize = 14,
+          LineHeight = 1.05,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
           TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 10),
-          Size = UDim2.new(1, -180, 0, 14),
+          Position = UDim2.new(0, 10, 0, CARD_PAD_TOP),
+          Size = UDim2.new(1, -178, 0, 16),
           Name = "DropdownTitle",
           Parent = Dropdown
         })
@@ -3918,28 +4879,17 @@ function Speed_Library:CreateWindow(Config)
           Text = Content,
           TextColor3 = Theme.TextSecondary,
           TextSize = 13,
+          LineHeight = 1.08,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
-          TextYAlignment = Enum.TextYAlignment.Bottom,
+          TextYAlignment = Enum.TextYAlignment.Top,
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
-          Position = UDim2.new(0, 10, 0, 24),
-          Size = UDim2.new(1, -180, 0, 13),
+          Position = UDim2.new(0, 10, 0, 27),
+          Size = UDim2.new(1, -178, 0, 17),
           Name = "DropdownContent",
           Parent = Dropdown
-        })
-
-        DropdownContent.TextWrapped = true
-        local currentDropdownBoxHeight = 30
-        local refreshDropdownSize = bindItemResize(Dropdown, DropdownTitle, DropdownContent, {
-          widthOffset = -180,
-          minContentHeight = 12,
-          contentGap = 0,
-          extraHeightFn = function()
-            return currentDropdownBoxHeight + 14
-          end,
-          onResized = UpdateSizeSection
         })
 
         local dropdownOrder = CountDropdown
@@ -3959,6 +4909,7 @@ function Speed_Library:CreateWindow(Config)
           Text = "",
           TextColor3 = Theme.TextMuted,
           TextSize = 13,
+          LineHeight = 1.05,
           TextTransparency = 0,
           TextWrapped = true,
           TextXAlignment = Enum.TextXAlignment.Left,
@@ -3971,13 +4922,53 @@ function Speed_Library:CreateWindow(Config)
           Name = "OptionSelecting",
         }, SelectOptionsFrame)
 
-        local function UpdateDropdownLayout()
-          local selBounds = MeasureTextSize(OptionSelecting.Text or "", OptionSelecting.TextSize, OptionSelecting.Font, 116)
+        local currentDropdownBoxHeight = 30
+        local refreshDropdownSize = nil
+
+        local function measureDropdownPillOnly()
+          local selText = OptionSelecting.Text or ""
+          local selOpts = {
+            fontFace = GetFontFace(OptionSelecting),
+            lineHeight = OptionSelecting.LineHeight,
+            richText = OptionSelecting.RichText,
+            widthPadding = 4,
+            heightBuffer = 4
+          }
+          local selBounds, isExact = MeasureTextSize(selText, OptionSelecting.TextSize, OptionSelecting.Font, 116, selOpts)
+          if not isExact and selText ~= "" then
+            RequestExactTextBounds(selText, OptionSelecting.TextSize, OptionSelecting.Font, 116, selOpts, function()
+              if OptionSelecting and OptionSelecting.Parent and OptionSelecting.Text == selText and refreshDropdownSize then
+                refreshDropdownSize()
+              end
+            end)
+          end
           local selH = selBounds and math.max(14, selBounds.Y) or 14
-          currentDropdownBoxHeight = math.max(30, selH + 12)
+          currentDropdownBoxHeight = math.max(30, selH + 10)
           if SelectOptionsFrame.Size.Y.Offset ~= currentDropdownBoxHeight then
             SelectOptionsFrame.Size = UDim2.new(0, 148, 0, currentDropdownBoxHeight)
           end
+        end
+
+        refreshDropdownSize = bindItemResize(Dropdown, DropdownTitle, DropdownContent, {
+          widthOffset = -178,
+          minContentHeight = 14,
+          contentGap = 2,
+          hideWhenEmpty = true,
+          centerTitleWhenEmpty = true,
+          emptyFrameHeight = 44,
+          minFrameHeight = 44,
+          beforeMeasure = measureDropdownPillOnly,
+          extraHeightFn = function()
+            return currentDropdownBoxHeight + 14
+          end,
+          tabOrder = tabOrder,
+          tabPage = ScrolLayers,
+          sectionRecord = sectionRecord,
+          onResized = UpdateSizeSection
+        })
+
+        local function UpdateDropdownLayout()
+          measureDropdownPillOnly()
           refreshDropdownSize()
         end
 
@@ -4197,6 +5188,7 @@ function Speed_Library:CreateWindow(Config)
             Font = Fonts.Bold,
             Text = OptionName,
             TextSize = 13,
+            LineHeight = 1.05,
             TextWrapped = true,
             TextColor3 = Theme.TextOption,
             TextXAlignment = Enum.TextXAlignment.Left,
@@ -4223,25 +5215,48 @@ function Speed_Library:CreateWindow(Config)
 
           local lastOptWidth = 128
           local function UpdateOptionSize()
+            if not Option or not Option.Parent then
+              return
+            end
             local scale = getReadyScale()
-            local availW = scale and (OptionText.AbsoluteSize.X / scale) or lastOptWidth
+            local availW = (scale and ScrollSelect.Visible) and (OptionText.AbsoluteSize.X / scale) or lastOptWidth
             if availW <= 10 then
               availW = lastOptWidth
             else
               lastOptWidth = availW
             end
-            local bounds = MeasureTextSize(OptionName, OptionText.TextSize, OptionText.Font, availW)
+            local optMeasureOpts = {
+              fontFace = GetFontFace(OptionText),
+              lineHeight = OptionText.LineHeight,
+              richText = OptionText.RichText,
+              widthPadding = 4,
+              heightBuffer = 4
+            }
+            local bounds, isExact = MeasureTextSize(OptionName, OptionText.TextSize, OptionText.Font, availW, optMeasureOpts)
+            if not isExact then
+              RequestExactTextBounds(OptionName, OptionText.TextSize, OptionText.Font, availW, optMeasureOpts, UpdateOptionSize)
+            end
             local textH = bounds and math.max(13, bounds.Y) or 13
-            local targetH = math.max(30, textH + 14)
+            local targetH = math.max(30, textH + 12)
             if Option.Size.Y.Offset ~= targetH then
               Option.Size = UDim2.new(1, 0, 0, targetH)
               UpdateCanvasSize()
             end
           end
 
+          local optRecord = {
+            frame = Option,
+            page = ScrollSelect,
+            refresh = UpdateOptionSize
+          }
+          table.insert(allDropdownOptions, optRecord)
+          Option.Destroying:Connect(function()
+            removeFromList(allDropdownOptions, optRecord)
+          end)
+
           UpdateOptionSize()
           OptionText:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-            if getReadyScale() then
+            if getReadyScale() and ScrollSelect.Visible then
               UpdateOptionSize()
             end
           end)
@@ -4301,6 +5316,7 @@ function Speed_Library:CreateWindow(Config)
         return Funcs_Dropdown
       end
 
+      CountSection += 1
       ItemCount += 1
       return Item
     end
