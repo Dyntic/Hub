@@ -3,7 +3,7 @@ return function(Library, FuncsV3, notify)
 
     -- // Credits Tab Content
     local DevSection = CreditsTab:AddSection("Development", true)
-    FuncsV3:Label(DevSection, "Author - Nadir", "")
+    FuncsV3:Label(DevSection, "Author - Drain", "")
     FuncsV3:Label(DevSection, "UI Library - Speed Hub X", "")
 
     local CommSection = CreditsTab:AddSection("Community", false)
