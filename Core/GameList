@@ -2,7 +2,7 @@ return {
     isKeylessMode = false,
 
     statsEnabled = true,
-    statsEndpoint = "https://dyntic-stats-worker.skedz.workers.dev",
+    statsEndpoint = "https://dyntic-stats-worker.dyntic.workers.dev",
 
     keyless = {
         [134649509355224] = "SnipeForAnimals",
