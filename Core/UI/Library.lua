@@ -3815,6 +3815,7 @@ function Dyntic_Library:CreateWindow(Config)
       local sectionUpdateQueued = false
       local sectionAnimCount = 0
       local sectionAnimating = false
+      local sectionRecord = nil
 
       local function computeSectionAddHeight(useLiveLayout)
         local padTop = SectionPadding.PaddingTop.Offset
@@ -3910,9 +3911,13 @@ function Dyntic_Library:CreateWindow(Config)
             if sectionAnimCount == myAnim then
               table.clear(activeSectionTweens)
               sectionAnimating = false
-              if state == Enum.PlaybackState.Completed and OpenSection and Section and Section.Parent then
+              local hadPendingDirty = sectionRecord and sectionRecord.dirty == true
+              if hadPendingDirty then
+                sectionRecord.dirty = false
+              end
+              if OpenSection and Section and Section.Parent and (state == Enum.PlaybackState.Completed or hadPendingDirty) then
                 local settledH = computeSectionAddHeight(true)
-                if SectionAdd.Size.Y.Offset ~= settledH then
+                if SectionAdd.Size.Y.Offset ~= settledH or Section.Size.Y.Offset ~= (38 + settledH) then
                   sectionTargetHeight = 38 + settledH
                   Section.Size = UDim2.new(1, 0, 0, sectionTargetHeight)
                   SectionAdd.Size = UDim2.new(1, 0, 0, settledH)
@@ -3945,7 +3950,9 @@ function Dyntic_Library:CreateWindow(Config)
           return
         end
         if sectionAnimating then
-          sectionRecord.dirty = true
+          if sectionRecord then
+            sectionRecord.dirty = true
+          end
           return
         end
         if sectionUpdateQueued then
@@ -3960,7 +3967,7 @@ function Dyntic_Library:CreateWindow(Config)
         end)
       end
 
-      local sectionRecord = {
+      sectionRecord = {
         tabOrder = tabOrder,
         frame = Section,
         contentFrame = SectionAdd,
