@@ -1376,15 +1376,15 @@ do
 
   function Custom:EnabledAFK()
     local sharedEnv = (type(getgenv) == "function" and getgenv()) or _G
-    if typeof(sharedEnv._DynticSpeedHubAfkConn) == "RBXScriptConnection" then
+    if typeof(sharedEnv._DynticAfkConn) == "RBXScriptConnection" then
       pcall(function()
-        sharedEnv._DynticSpeedHubAfkConn:Disconnect()
+        sharedEnv._DynticAfkConn:Disconnect()
       end)
-      sharedEnv._DynticSpeedHubAfkConn = nil
+      sharedEnv._DynticAfkConn = nil
     end
 
     if Player then
-      sharedEnv._DynticSpeedHubAfkConn = Player.Idled:Connect(function()
+      sharedEnv._DynticAfkConn = Player.Idled:Connect(function()
         local cam = workspace.CurrentCamera
         local cframe = cam and cam.CFrame or CFrame.new()
         VirtualUser:CaptureController()
@@ -1487,11 +1487,11 @@ end
 
 local function OpenClose()
   local TargetParent = GetSafeGuiParent()
-  if TargetParent:FindFirstChild("Dyntic_SpeedHubX_Logo") then
-      TargetParent:FindFirstChild("Dyntic_SpeedHubX_Logo"):Destroy()
+  if TargetParent:FindFirstChild("Dyntic_UI_Logo") then
+      TargetParent:FindFirstChild("Dyntic_UI_Logo"):Destroy()
   end
   local ScreenGui = Custom:Create("ScreenGui", {
-    Name = "Dyntic_SpeedHubX_Logo",
+    Name = "Dyntic_UI_Logo",
     AutoLocalize = false,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling
   }, TargetParent)
@@ -1711,11 +1711,11 @@ function CircleClick(Button, X, Y)
   end)
 end
 
-local Speed_Library, Notification = {}, {}
+local Dyntic_Library, Notification = {}, {}
 
-Speed_Library.Unloaded = false
+Dyntic_Library.Unloaded = false
 
-function Speed_Library:SetNotification(Config)
+function Dyntic_Library:SetNotification(Config)
   local Title = Config[1] or Config.Title or ""
   local Description = Config[2] or Config.Description or ""
   local Content = Config[3] or Config.Content or ""
@@ -1946,7 +1946,7 @@ function Speed_Library:SetNotification(Config)
   return Notification
 end
 
-function Speed_Library:CreateWindow(Config)
+function Dyntic_Library:CreateWindow(Config)
   local Title = Config[1] or Config.Title or ""
   local Description = Config[2] or Config.Description or ""
   local TabWidth = Config[3] or Config["Tab Width"] or 120
@@ -1956,11 +1956,11 @@ function Speed_Library:CreateWindow(Config)
   local Tabs = {}
 
   local TargetParent = GetSafeGuiParent()
-  if TargetParent:FindFirstChild("Dyntic_SpeedHubX") then
-      TargetParent:FindFirstChild("Dyntic_SpeedHubX"):Destroy()
+  if TargetParent:FindFirstChild("Dyntic_UI") then
+      TargetParent:FindFirstChild("Dyntic_UI"):Destroy()
   end
-  local SpeedHubXGui = Custom:Create("ScreenGui", {
-    Name = "Dyntic_SpeedHubX",
+  local DynticUiGui = Custom:Create("ScreenGui", {
+    Name = "Dyntic_UI",
     AutoLocalize = false,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling
   }, TargetParent)
@@ -1993,7 +1993,7 @@ function Speed_Library:CreateWindow(Config)
     Name = "DropShadowHolder",
     AnchorPoint = Vector2.new(0.5, 0.5),
     Position = UDim2.new(0.5, 0, 0.5, 0)
-  }, SpeedHubXGui)
+  }, DynticUiGui)
   local MainScale = Custom:Create("UIScale", {
     Scale = targetWindowScale * 0.94
   }, DropShadowHolder)
@@ -2995,7 +2995,7 @@ function Speed_Library:CreateWindow(Config)
     table.clear(tabEntries)
   end
 
-  SpeedHubXGui.Destroying:Connect(cleanupWindowConnections)
+  DynticUiGui.Destroying:Connect(cleanupWindowConnections)
 
   local function bindCameraViewport(camObj)
     if viewportConn then
@@ -3332,9 +3332,9 @@ function Speed_Library:CreateWindow(Config)
   YesBtn.Activated:Connect(function()
     CircleClick(YesBtn, Player:GetMouse().X, Player:GetMouse().Y)
     closeUIAndModal()
-    if SpeedHubXGui then SpeedHubXGui:Destroy() end
+    if DynticUiGui then DynticUiGui:Destroy() end
     if Open_Close and Open_Close.Parent then Open_Close.Parent:Destroy() end
-    if not Speed_Library.Unloaded then Speed_Library.Unloaded = true end
+    if not Dyntic_Library.Unloaded then Dyntic_Library.Unloaded = true end
   end)
 
   DropShadowHolder.Size = SizeUi
@@ -5339,4 +5339,4 @@ end
 
 
 
-  return Speed_Library
+  return Dyntic_Library
