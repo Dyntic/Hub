@@ -4,8 +4,23 @@ return {
     statsEnabled = true,
     statsEndpoint = "https://dyntic-stats-worker.dyntic.workers.dev",
 
-    keyless = {
+    keySystem = {
+        [120219252362013] = "ThrowFoodForAnimals",
+        [114326934417838] = "BreakAndStealAnEgg",
         [134649509355224] = "SnipeForAnimals",
+    },
+
+    keyless = {
+        [3101667897] = "LegendsOfSpeed", -- Normal
+        [3232996272] = "LegendsOfSpeedSpace", -- Space
+        [3276265788] = "LegendsOfSpeedDesert", -- Desert
+        [537413528] = "BuildABoatForTreasure",
+        [3623096087] = "MuscleLegends",
+        [5256165620] = "BlastOffSimulator", -- Normal
+        [8015075184] = "BlastOffSimulatorTheZenith", -- TheZenith
+        [15836716217] = "BlastOffSimulatorDimension3", -- Dimension 3
+        [126244816328678] = "DIG",
+        [2413927524] = "TheRakeRemastered",
         [6447798030] = "FunkyFriday",
     },
 }
