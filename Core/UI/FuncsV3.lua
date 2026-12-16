@@ -29,7 +29,7 @@ function FuncsV3:Toggle(Tab, Name, Content, Default, Callback)
   })
 end
 
-function FuncsV3:Button(Tab, Name, Content, Callback)
+function FuncsV3:Button(Tab, Name, Content, Callback, Icon)
   Name = Checker(Name, "string", tostring(Name))
   Content = Checker(Content, "string", tostring(Content))
   Callback = Checker(Callback, "function", noop)
@@ -37,7 +37,7 @@ function FuncsV3:Button(Tab, Name, Content, Callback)
   return Tab:AddButton({
     Title = Name,
     Content = Content,
-    Icon = "rbxassetid://16932740082",
+    Icon = Icon or "rbxassetid://16932740082",
     Callback = Callback
   })
 end
