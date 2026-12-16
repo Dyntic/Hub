@@ -7,17 +7,17 @@ return function(Library, FuncsV3, notify)
     FuncsV3:Label(DevSection, "UI Library - Dyntic UI", "")
 
     local CommSection = CreditsTab:AddSection("Community", false)
-    FuncsV3:Button(CommSection, "Discord Server", "Click to copy invite link.", function()
+    FuncsV3:Button(CommSection, "Discord Server", "Copy the Discord invite link.", function()
         if type(setclipboard) == "function" then
-            local ok = pcall(setclipboard, "https://discord.gg/Nvhb3EnMDX")
-            if ok and notify then
+            local ok, result = pcall(setclipboard, "https://discord.gg/Nvhb3EnMDX")
+            if ok and result ~= false and notify then
                 notify("Credits", "Discord invite link copied to clipboard!")
             elseif notify then
                 notify("Error", "Failed to copy invite link to clipboard.")
             end
         else
             if notify then
-                notify("Error", "Your executor does not support setclipboard.")
+                notify("Error", "Clipboard access is unavailable.")
             end
         end
     end)

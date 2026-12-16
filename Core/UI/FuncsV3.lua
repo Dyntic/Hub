@@ -1,8 +1,11 @@
 local FuncsV3 = {}
 local SaveConfig = {}
 
+local function noop() end
+
 local function Checker(Val, Val1, Val2)
-  return typeof(Val) == Val1 and Val or Val2
+  if typeof(Val) == Val1 then return Val end
+  return Val2
 end
 
 function FuncsV3:SetTable(path)
@@ -12,7 +15,7 @@ end
 function FuncsV3:Toggle(Tab, Name, Content, Default, Callback)
   Name = Checker(Name, "string", tostring(Name))
   Content = Checker(Content, "string", tostring(Content))
-  Callback = Checker(Callback, "function", function() end)
+  Callback = Checker(Callback, "function", noop)
 
   local _default = Default == "Save"
   and Checker(SaveConfig[Name], "boolean", false)
@@ -29,7 +32,7 @@ end
 function FuncsV3:Button(Tab, Name, Content, Callback)
   Name = Checker(Name, "string", tostring(Name))
   Content = Checker(Content, "string", tostring(Content))
-  Callback = Checker(Callback, "function", function() end)
+  Callback = Checker(Callback, "function", noop)
 
   return Tab:AddButton({
     Title = Name,
@@ -45,7 +48,7 @@ function FuncsV3:Slider(Tab, Name, Content, Increment, Min, Max, Default, Callba
   Increment = Checker(Increment, "number", 1)
   Min = Checker(Min, "number", 0)
   Max = Checker(Max, "number", 100)
-  Callback = Checker(Callback, "function", function() end)
+  Callback = Checker(Callback, "function", noop)
 
   local _default = Default == "Save"
   and Checker(SaveConfig[Name], "number", Min)
@@ -67,14 +70,15 @@ function FuncsV3:Dropdown(Tab, Name, Content, multi, options, Default, Callback)
   Content = Checker(Content, "string", tostring(Content))
   multi = Checker(multi, "boolean", false)
   options = Checker(options, "table", { "" })
-  Callback = Checker(Callback, "function", function() end)
+  Callback = Checker(Callback, "function", noop)
 
   local _default
-  local sourceVal = (Default == "Save") and SaveConfig[Name] or (SaveConfig[Name] or Default)
+  local sourceVal = SaveConfig[Name]
+  if sourceVal == nil and Default ~= "Save" then sourceVal = Default end
   if type(sourceVal) == "table" then
     _default = sourceVal
   elseif type(sourceVal) == "string" and sourceVal ~= "" then
-    _default = {sourceVal}
+    _default = { sourceVal }
   else
     _default = {}
   end
@@ -92,7 +96,7 @@ end
 function FuncsV3:Textbox(Tab, Name, Content, Default, Callback)
   Name = Checker(Name, "string", tostring(Name))
   Content = Checker(Content, "string", tostring(Content))
-  Callback = Checker(Callback, "function", function() end)
+  Callback = Checker(Callback, "function", noop)
 
   local _default = Default == "Save"
   and Checker(SaveConfig[Name], "string", "")

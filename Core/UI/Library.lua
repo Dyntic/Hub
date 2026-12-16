@@ -54,7 +54,8 @@ local CARD_DEFAULT_GAP = 2
 local TEXT_BOUNDS_CACHE_LIMIT = 600
 
 local textBoundsCache = {}
-local textBoundsCacheCount = 0
+local textBoundsKeys = table.create(TEXT_BOUNDS_CACHE_LIMIT)
+local textBoundsCursor = 1
 local textBoundsPending = {}
 local textBoundsAsyncSupported = true
 
@@ -99,13 +100,13 @@ local function MakeBoundsCacheKey(text, textSize, fontKey, widthKey, richText)
   }, "\31")
 end
 
+-- Evict only the oldest measurement so a busy panel cannot flush the entire cache.
 local function CacheBounds(key, bounds)
-  if textBoundsCacheCount >= TEXT_BOUNDS_CACHE_LIMIT then
-    table.clear(textBoundsCache)
-    textBoundsCacheCount = 0
-  end
-  if textBoundsCache[key] == nil then
-    textBoundsCacheCount += 1
+  if not textBoundsCache[key] then
+    local oldest = textBoundsKeys[textBoundsCursor]
+    if oldest then textBoundsCache[oldest] = nil end
+    textBoundsKeys[textBoundsCursor] = key
+    textBoundsCursor = textBoundsCursor % TEXT_BOUNDS_CACHE_LIMIT + 1
   end
   textBoundsCache[key] = bounds
 end
@@ -121,7 +122,7 @@ local function CountExplicitLines(text)
   return lines
 end
 
-local function ComputeAdjustedHeight(rawY, textSize, lineHeight, explicitLines, heightBuf)
+local function ComputeAdjustedHeight(rawY: number, textSize: number, lineHeight, explicitLines: number, heightBuf)
   local lh = (type(lineHeight) == "number" and lineHeight > 1) and lineHeight or 1
   local baseY = math.ceil(rawY)
   if lh > 1 and (explicitLines > 1 or rawY > (textSize * 1.15)) then
@@ -204,17 +205,13 @@ local function RequestExactTextBounds(text, textSize, font, maxWidth, opts, onDo
     return
   end
 
-  if textBoundsPending[cacheKey] then
-    if type(onDone) == "function" then
-      table.insert(textBoundsPending[cacheKey], onDone)
-    end
+  local pending = textBoundsPending[cacheKey]
+  if pending then
+    if type(onDone) == "function" then pending[onDone] = true end
     return
   end
-
   local waiters = {}
-  if type(onDone) == "function" then
-    table.insert(waiters, onDone)
-  end
+  if type(onDone) == "function" then waiters[onDone] = true end
   textBoundsPending[cacheKey] = waiters
 
   task.spawn(function()
@@ -238,7 +235,7 @@ local function RequestExactTextBounds(text, textSize, font, maxWidth, opts, onDo
     if ok and typeof(result) == "Vector2" then
       CacheBounds(cacheKey, result)
       if callbacks then
-        for _, cb in ipairs(callbacks) do
+        for cb in pairs(callbacks) do
           pcall(cb)
         end
       end
@@ -1220,18 +1217,17 @@ local FluentIcons = {
 		["lucide-x-square"] = "rbxassetid://10747384217",
 		["lucide-zoom-in"] = "rbxassetid://10747384552",
 		["lucide-zoom-out"] = "rbxassetid://10747384679",
-	
+
 }
 FluentIcons["lucide-user-round"] = FluentIcons["lucide-user"]
 
-
-local function GetIcon(name)
-    if not name or name == "" then return "" end
+local function GetIcon(name: string?)
+    if type(name) ~= "string" or name == "" then return "" end
     if string.find(name, "rbxassetid://") then return name end
     if string.find(name, "http") then return name end
-    
+
     if FluentIcons then
-        local iconId = FluentIcons["lucide-" .. name] or FluentIcons[name]
+        local iconId = FluentIcons["lucide-" .. tostring(name)] or FluentIcons[name]
         if iconId then return iconId end
     end
     return "rbxassetid://10723407389" -- fallback to default settings icon if not found
@@ -1463,15 +1459,17 @@ local function ensureDynticUiLogo(onReady)
     return assetId, true
   end
 
-  if type(onReady) == "function" then
-    table.insert(dynticUiLogoCallbacks, onReady)
-  end
-
   local customAssetFn = (type(getcustomasset) == "function" and getcustomasset)
     or (type(getsynasset) == "function" and getsynasset)
     or nil
 
-  if not dynticUiLogoFetching and customAssetFn and type(writefile) == "function" then
+  if not customAssetFn or type(writefile) ~= "function" then
+    return DYNTIC_UI_LOGO_FALLBACK, false
+  end
+  if type(onReady) == "function" then
+    table.insert(dynticUiLogoCallbacks, onReady)
+  end
+  if not dynticUiLogoFetching then
     dynticUiLogoFetching = true
     task.spawn(function()
       local ok, body = pcall(function()
@@ -1590,195 +1588,173 @@ local function OpenClose()
     TweenService:Create(buttonScale, hoverInfo, { Scale = 1 }):Play()
   end)
 
-  local dragging, dragStart, startPos, dragInput = false, nil, nil, nil
-
-  local function UpdateDraggable(input)
-    local delta = input.Position - dragStart
-    if delta.Magnitude > 6 then
-      Close_ImageButton:SetAttribute("WasDragged", true)
-    end
-    Close_ImageButton.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-  end
-
-  Close_ImageButton.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-      dragging = true
-      dragStart = input.Position
-      startPos = Close_ImageButton.Position
-      dragInput = input
-      Close_ImageButton:SetAttribute("WasDragged", false)
-    end
-  end)
-
-  Close_ImageButton.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-      dragInput = input
-    end
-  end)
-
-  local dragChangedConn = UserInputService.InputChanged:Connect(function(input)
-    if dragging and dragStart and startPos and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
-      UpdateDraggable(input)
-    end
-  end)
-
-  local dragEndedConn = UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-      dragging = false
-    end
-  end)
-
-  ScreenGui.Destroying:Connect(function()
-    if dragChangedConn then
-      dragChangedConn:Disconnect()
-      dragChangedConn = nil
-    end
-    if dragEndedConn then
-      dragEndedConn:Disconnect()
-      dragEndedConn = nil
-    end
-  end)
-
   return Close_ImageButton
 end
 
-local Open_Close = OpenClose()
-
-local function MakeDraggable(topbarobject, object, trackConnFn)
-  local dragging, dragStart, startPos, dragInput = false, nil, nil, nil
-
-  local function register(conn)
-    if type(trackConnFn) == "function" then
-      trackConnFn(conn)
-    end
-    return conn
+-- A single pointer owns the gesture until its matching release. Sliders share
+-- these listeners with the title bar and restore button, independent of count.
+local function createPointerRouter(track)
+  local active, move, finish
+  local function release()
+    local done = finish
+    active, move, finish = nil, nil, nil
+    if done then done() end
   end
-
-  local function UpdatePos(input)
-    local delta = input.Position - dragStart
-    local newPos = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-    object.Position = newPos
+  track(UserInputService.InputChanged:Connect(function(input)
+    if not active then return end
+    if active.UserInputType == Enum.UserInputType.Touch then
+      if input ~= active then return end
+    elseif input.UserInputType ~= Enum.UserInputType.MouseMovement then
+      return
+    end
+    move(input.Position)
+  end))
+  track(UserInputService.InputEnded:Connect(function(input)
+    if active and (input == active or (active.UserInputType == Enum.UserInputType.MouseButton1
+      and input.UserInputType == Enum.UserInputType.MouseButton1)) then
+      release()
+    end
+  end))
+  track(UserInputService.WindowFocusReleased:Connect(release))
+  return function(input, onMove, onFinish)
+    if active or (input.UserInputType ~= Enum.UserInputType.MouseButton1
+      and input.UserInputType ~= Enum.UserInputType.Touch) then return false end
+    active, move, finish = input, onMove, onFinish
+    return true
   end
-
-  register(topbarobject.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-      dragging = true
-      dragStart = input.Position
-      startPos = object.Position
-      dragInput = input
-    end
-  end))
-
-  register(topbarobject.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-      dragInput = input
-    end
-  end))
-
-  register(UserInputService.InputChanged:Connect(function(input)
-    if dragging and dragStart and startPos and (input == dragInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
-      UpdatePos(input)
-    end
-  end))
-
-  register(UserInputService.InputEnded:Connect(function(input)
-    if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-      dragging = false
-    end
-  end))
 end
 
-function CircleClick(Button, X, Y)
-  task.spawn(function()
-    Button.ClipsDescendants = true
+local function clampAxis(scale, offset, anchor, length, available)
+  local margin = math.max(0, math.min(6, (available - length) / 2))
+  local minimum = margin + anchor * length
+  local maximum = available - margin - (1 - anchor) * length
+  if maximum < minimum then return (anchor - scale) * available end
+  local origin = scale * available
+  return math.clamp(origin + offset, minimum, maximum) - origin
+end
 
-    local Circle = Instance.new("ImageLabel")
-    Circle.Image = "rbxassetid://106471194043211"
-    Circle.ImageColor3 = Theme.AccentSoft
-    Circle.ImageTransparency = 0.90
-    Circle.BackgroundTransparency = 1
-    Circle.ZIndex = 10
-    Circle.Name = "Circle"
-    Circle.Parent = Button
+local function constrainPosition(object, pos)
+  local parent = object.Parent
+  if not parent then return end
+  local area, size, anchor = parent.AbsoluteSize, object.AbsoluteSize, object.AnchorPoint
+  if area.X <= 0 or area.Y <= 0 then return end
+  object.Position = UDim2.new(
+    pos.X.Scale, clampAxis(pos.X.Scale, pos.X.Offset, anchor.X, size.X, area.X),
+    pos.Y.Scale, clampAxis(pos.Y.Scale, pos.Y.Offset, anchor.Y, size.Y, area.Y)
+  )
+end
 
-    local NewX = X - Button.AbsolutePosition.X
-    local NewY = Y - Button.AbsolutePosition.Y
-    Circle.Position = UDim2.new(0, NewX, 0, NewY)
-
-    local Size = math.max(Button.AbsoluteSize.X, Button.AbsoluteSize.Y) * 1.45
-    local Tween = TweenService:Create(
-      Circle,
-      TweenInfo.new(0.36, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-      {
-        Size = UDim2.new(0, Size, 0, Size),
-        Position = UDim2.new(0.5, -Size / 2, 0.5, -Size / 2),
-        ImageTransparency = 1,
-      }
-    )
-
-    Tween:Play()
-
-    Tween.Completed:Connect(function()
-      if Circle and Circle.Parent then
-        Circle:Destroy()
-      end
+local function makeDraggable(handle, object, capture, isButton)
+  handle.InputBegan:Connect(function(input)
+    local origin, start = input.Position, object.Position
+    local captured = capture(input, function(position)
+      local delta = position - origin
+      if isButton and delta.Magnitude > 6 then handle:SetAttribute("WasDragged", true) end
+      constrainPosition(object, UDim2.new(start.X.Scale, start.X.Offset + delta.X,
+        start.Y.Scale, start.Y.Offset + delta.Y))
     end)
+    if captured and isButton then handle:SetAttribute("WasDragged", false) end
   end)
 end
 
-local Dyntic_Library, Notification = {}, {}
+local function fitWindow(viewport, requested, tabWidth)
+  if viewport.X <= 0 or viewport.Y <= 0 then
+    return requested or UDim2.fromOffset(550, 315), 1
+  end
+  local availableX = math.max(1, viewport.X - 24)
+  local availableY = math.max(1, viewport.Y - 24)
+  local size = requested
+  if not size then
+    -- Preserve room for a slider, its text and the tab rail before scaling.
+    local minimumWidth = math.min(550, math.max(484, tabWidth + 360))
+    size = UDim2.fromOffset(math.clamp(math.floor(availableX / 0.72), minimumWidth, 550), 315)
+  end
+  local width = math.max(1, viewport.X * size.X.Scale + size.X.Offset)
+  local height = math.max(1, viewport.Y * size.Y.Scale + size.Y.Offset)
+  return size, math.min(1, availableX / width, availableY / height)
+end
 
-Dyntic_Library.Unloaded = false
+local function CircleClick(button, input)
+  if not button.Parent then return end
+  local width = math.max(1, button.AbsoluteSize.X)
+  local height = math.max(1, button.AbsoluteSize.Y)
+  local x, y = 0.5, 0.5
+  if input and (input.UserInputType == Enum.UserInputType.Touch
+    or input.UserInputType == Enum.UserInputType.MouseButton1) then
+    x = math.clamp((input.Position.X - button.AbsolutePosition.X) / width, 0, 1)
+    y = math.clamp((input.Position.Y - button.AbsolutePosition.Y) / height, 0, 1)
+  end
+  button.ClipsDescendants = true
+  local circle = Custom:Create("ImageLabel", {
+    Name = "Circle",
+    Image = "rbxassetid://106471194043211",
+    ImageColor3 = Theme.AccentSoft,
+    ImageTransparency = 0.9,
+    BackgroundTransparency = 1,
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.fromScale(x, y),
+    Size = UDim2.fromScale(0, 0),
+    ZIndex = 10
+  }, button)
+  local diameter = math.max(width, height) * 1.45
+  local tween = TweenService:Create(circle, TweenInfo.new(0.36, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+    Size = UDim2.fromScale(diameter / width, diameter / height),
+    Position = UDim2.fromScale(0.5, 0.5),
+    ImageTransparency = 1
+  })
+  tween.Completed:Once(function()
+    if circle.Parent then circle:Destroy() end
+  end)
+  tween:Play()
+end
+
+local Dyntic_Library = { Unloaded = false }
+local activeWindow
+local notificationRoot
+
+-- One stack per library. Handles, animations and timers belong to individual cards.
+local function getNotificationStack()
+  if notificationRoot and notificationRoot.Parent then
+    return notificationRoot.NotificationLayout
+  end
+  notificationRoot = Custom:Create("ScreenGui", {
+    Name = "Dyntic_Notifications",
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 10
+  }, GetSafeGuiParent())
+  local layout = Custom:Create("Frame", {
+    Name = "NotificationLayout",
+    AnchorPoint = Vector2.new(1, 1),
+    Position = UDim2.new(1, -12, 1, -12),
+    Size = UDim2.new(1, -24, 1, -24),
+    BackgroundTransparency = 1
+  }, notificationRoot)
+  Custom:Create("UISizeConstraint", {
+    MaxSize = Vector2.new(320, 100000)
+  }, layout)
+  Custom:Create("UIListLayout", {
+    Padding = UDim.new(0, 10),
+    SortOrder = Enum.SortOrder.LayoutOrder,
+    VerticalAlignment = Enum.VerticalAlignment.Bottom
+  }, layout)
+  return layout
+end
 
 function Dyntic_Library:SetNotification(Config)
-  local Title = Config[1] or Config.Title or ""
-  local Description = Config[2] or Config.Description or ""
-  local Content = Config[3] or Config.Content or ""
-  local Time = Config[5] or Config.Time or 0.45
-  local Delay = Config[6] or Config.Delay or 5
-
-  local NotificationGui = Custom:Create("ScreenGui", {
-    AutoLocalize = false,
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-  }, GetSafeGuiParent())
-
-  local NotificationLayout = Custom:Create("Frame", {
-    AnchorPoint = Vector2.new(1, 1),
-    BackgroundColor3 = Theme.DropdownBg,
-    BackgroundTransparency = 0.999,
-    BorderSizePixel = 0,
-    Position = UDim2.new(1, -30, 1, -30),
-    Size = UDim2.new(0, 320, 1, 0),
-    Name = "NotificationLayout"
-  }, NotificationGui)
-
-  local Count = 0
-
-  NotificationLayout.ChildRemoved:Connect(function()
-    Count = 0
-    local tweenInfo = TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-
-    for _, v in ipairs(NotificationLayout:GetChildren()) do
-      local NewPOS = UDim2.new(0, 0, 1, -((v.Size.Y.Offset + 12) * Count))
-      local tween = TweenService:Create(v, tweenInfo, { Position = NewPOS })
-      tween:Play()
-      Count = Count + 1
-    end
-  end)
-
-  local _Count = 0
-  for _, v in ipairs(NotificationLayout:GetChildren()) do
-    _Count = -(v.Position.Y.Offset) + v.Size.Y.Offset + 12
-  end
-
+  Config = type(Config) == "table" and Config or {}
+  local Notification = {}
+  local Title = tostring(Config[1] or Config.Title or "")
+  local Description = tostring(Config[2] or Config.Description or "")
+  local Content = tostring(Config[3] or Config.Content or "")
+  local Time = tonumber(Config[5] or Config.Time) or 0.45
+  local Delay = tonumber(Config[6] or Config.Delay) or 5
+  local NotificationLayout = getNotificationStack()
   local NotificationFrame = Custom:Create("Frame", {
     BackgroundColor3 = Theme.CanvasBottom,
     BorderSizePixel = 0,
-    Size = UDim2.new(1, 0, 0, 150),
+    Size = UDim2.new(1, 0, 0, 66),
     Name = "NotificationFrame",
-    BackgroundTransparency = 1,
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 0, 1, -(_Count))
+    BackgroundTransparency = 1
   }, NotificationLayout)
 
   local NotificationFrameReal = Custom:Create("Frame", {
@@ -1846,6 +1822,7 @@ function Dyntic_Library:SetNotification(Config)
     Parent = Top
   })
 
+  TextLabel.TextTruncate = Enum.TextTruncate.AtEnd
   local titleWidth = TextLabel.TextBounds.X
   local okNotifBounds, notifBounds = pcall(function()
     return TextService:GetTextSize(Title, 15, Fonts.Bold, Vector2.new(260, 34))
@@ -1854,9 +1831,10 @@ function Dyntic_Library:SetNotification(Config)
     titleWidth = notifBounds.X
   end
 
-  Custom:Create("TextLabel", {
+  local subtitle = Custom:Create("TextLabel", {
     Font = Fonts.Bold,
     Text = Description,
+    TextTruncate = Enum.TextTruncate.AtEnd,
     TextColor3 = Theme.Accent,
     TextSize = 14,
     TextXAlignment = Enum.TextXAlignment.Left,
@@ -1866,6 +1844,16 @@ function Dyntic_Library:SetNotification(Config)
     Position = UDim2.new(0, titleWidth + 18, 0, 0),
     Parent = Top
   })
+
+  local function layoutHeading()
+    local available = math.max(0, Top.AbsoluteSize.X - 54)
+    local width = math.min(titleWidth + 2, Description == "" and available or available * 0.65)
+    TextLabel.Size = UDim2.new(0, width, 1, 0)
+    subtitle.Position = UDim2.new(0, width + 18, 0, 0)
+    subtitle.Size = UDim2.new(0, available - width, 1, 0)
+  end
+  Top:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutHeading)
+  layoutHeading()
 
   local Close = Custom:Create("TextButton", {
     Text = "",
@@ -1911,50 +1899,62 @@ function Dyntic_Library:SetNotification(Config)
     Parent = NotificationFrameReal
   })
 
-  TextLabel2.Size = UDim2.new(1, -24, 0, 14 + (14 * (TextLabel2.TextBounds.X // math.max(1, TextLabel2.AbsoluteSize.X))))
   TextLabel2.TextWrapped = true
-
-  if TextLabel2.AbsoluteSize.Y < 27 then
-    NotificationFrame.Size = UDim2.new(1, 0, 0, 66)
-  else
-    NotificationFrame.Size = UDim2.new(1, 0, 0, TextLabel2.AbsoluteSize.Y + 42)
+  TextLabel2.AutomaticSize = Enum.AutomaticSize.Y
+  local function resizeNotification()
+    if NotificationFrame.Parent then
+      NotificationFrame.Size = UDim2.new(1, 0, 0, math.max(66, math.ceil(TextLabel2.AbsoluteSize.Y) + 42))
+    end
   end
+  TextLabel2:GetPropertyChangedSignal("AbsoluteSize"):Connect(resizeNotification)
+  resizeNotification()
 
-  local Waitted = false
+  local closing = false
+  local timer
+  local function stopTimer()
+    if timer then
+      task.cancel(timer)
+      timer = nil
+    end
+  end
+  NotificationFrame.Destroying:Connect(stopTimer)
 
   function Notification:Close()
-    if Waitted then return false end
-    Waitted = true
-
-    local dur = math.max(0.22, tonumber(Time) * 0.55)
+    if closing or not NotificationFrame.Parent then return false end
+    closing = true
+    stopTimer()
     local tween = TweenService:Create(
       NotificationFrameReal,
-      TweenInfo.new(dur, Enum.EasingStyle.Quint, Enum.EasingDirection.In),
+      TweenInfo.new(math.max(0.22, Time * 0.55), Enum.EasingStyle.Quint, Enum.EasingDirection.In),
       { Position = UDim2.new(0, 400, 0, 0) }
     )
+    tween.Completed:Once(function()
+      if NotificationFrame.Parent then
+        NotificationFrame:Destroy()
+        -- Only the UIListLayout remains after the final card closes.
+        if notificationRoot and NotificationLayout.Parent == notificationRoot
+          and #NotificationLayout:GetChildren() == 1 then
+          notificationRoot:Destroy()
+          notificationRoot = nil
+        end
+      end
+    end)
     tween:Play()
-
-    task.wait(dur + 0.04)
-
-    if NotificationGui and NotificationGui.Parent then
-      NotificationGui:Destroy()
-    end
-
-    Waitted = false
+    return true
   end
 
   Close.Activated:Connect(function()
     Notification:Close()
   end)
 
-  local enterDur = math.max(0.24, tonumber(Time) * 0.6)
+  local enterDur = math.max(0.24, Time * 0.6)
   TweenService:Create(
     NotificationFrameReal,
     TweenInfo.new(enterDur, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
     { Position = UDim2.new(0, 0, 0, 0) }
   ):Play()
-  task.spawn(function()
-    task.wait(tonumber(Delay) or 5)
+  timer = task.delay(math.max(0, Delay), function()
+    timer = nil
     Notification:Close()
   end)
 
@@ -1967,6 +1967,7 @@ do
   local CONFIG_SUB_FOLDER = "DynticHub/Configs"
   local AUTOLOAD_FILENAME = "_autoload.json"
   local MAX_PROFILE_NAME_LEN = 40
+  local CONFIG_VERSION = 1
 
   local function trimString(value)
     return (tostring(value == nil and "" or value):gsub("^%s+", ""):gsub("%s+$", ""))
@@ -2042,7 +2043,7 @@ do
     return cleaned
   end
 
-  local function sanitizeProfileName(raw)
+  local function sanitizeProfileName(raw): (string?, string?)
     local cleaned = trimString(raw)
     cleaned = cleaned:gsub('[\\/:%*%?"<>|%c]', "")
     cleaned = trimString(cleaned)
@@ -2102,17 +2103,17 @@ do
 
   local function ensureGameFolder(fs, gameDir)
     if not fs.canFolder then
-      return false, "Executor does not support folder filesystem APIs."
+      return false, "Folder access is unavailable."
     end
     local segments = { CONFIG_ROOT_FOLDER, CONFIG_SUB_FOLDER, gameDir }
     for _, folderPath in ipairs(segments) do
       local okExists, exists = pcall(fs.isfolder, folderPath)
       if not okExists or exists ~= true then
-        local okMake, errMake = pcall(fs.makefolder, folderPath)
-        if not okMake then
+        local okMake, result = pcall(fs.makefolder, folderPath)
+        if not okMake or result == false then
           local recheckOk, recheckExists = pcall(fs.isfolder, folderPath)
           if not recheckOk or recheckExists ~= true then
-            return false, "Failed to create folder '" .. folderPath .. "': " .. tostring(errMake)
+            return false, "Could not create the configuration folder."
           end
         end
       end
@@ -2123,7 +2124,7 @@ do
   local function safeJsonEncode(payload)
     local ok, result = pcall(HttpService.JSONEncode, HttpService, payload)
     if not ok or type(result) ~= "string" then
-      return nil, "Failed to encode JSON: " .. tostring(result)
+      return nil, "Could not export this configuration."
     end
     return result, nil
   end
@@ -2137,6 +2138,31 @@ do
       return nil, "Invalid or corrupted JSON format."
     end
     return decoded, nil
+  end
+
+  -- Older exports can omit metadata. Reject incompatible metadata before any callbacks run.
+  local function decodeSnapshot(raw, allowCrossPlace)
+    local decoded, err = safeJsonDecode(raw)
+    if not decoded then return nil, err end
+    if decoded.version ~= nil and tonumber(decoded.version) ~= CONFIG_VERSION then
+      return nil, "This configuration version is not supported."
+    end
+    if decoded.placeId ~= nil then
+      local placeId = tonumber(decoded.placeId)
+      if not placeId or placeId < 0 or placeId % 1 ~= 0 then
+        return nil, "This configuration has an invalid place ID."
+      end
+      if not allowCrossPlace and placeId ~= game.PlaceId then
+        return nil, "This configuration belongs to a different place."
+      end
+    end
+    if type(decoded.values) ~= "table" then
+      return nil, "This configuration is missing its settings."
+    end
+    for key in pairs(decoded.values) do
+      if type(key) ~= "string" then return nil, "Invalid configuration format." end
+    end
+    return decoded.values
   end
 
   ConfigManagerModule.trim = trimString
@@ -2156,13 +2182,16 @@ do
   end
 
   function ManagerProto:noteActivity(isCredits)
-    if self.destroyed then
-      return
-    end
+    if self.destroyed then return end
     self.lastActivityClock = os.clock()
-    if isCredits then
-      self.hasCreditsTab = true
-    end
+    if isCredits then self.hasCreditsTab = true end
+    self:scheduleLifecycle()
+  end
+
+  function ManagerProto:markUIReady()
+    if self.destroyed then return end
+    self.uiReady = true
+    self:noteActivity(false)
   end
 
   function ManagerProto:registerControl(entryOpts)
@@ -2204,8 +2233,12 @@ do
     table.insert(self.registry, record)
     self.registryByKey[finalKey] = record
 
-    if self.configTabMounted then
-      self:updateStatusDisplay()
+    if self.configTabMounted and not self.statusQueued then
+      self.statusQueued = true
+      task.defer(function()
+        self.statusQueued = false
+        self:updateStatusDisplay()
+      end)
     end
 
     return record
@@ -2220,6 +2253,7 @@ do
   end
 
   function ManagerProto:listConfigs()
+    if self.destroyed then return {} end
     local fs = getFsApi()
     if not fs.canFolder or not fs.canList then
       return {}
@@ -2308,7 +2342,7 @@ do
     end
 
     return {
-      version = 1,
+      version = CONFIG_VERSION,
       placeId = game.PlaceId,
       title = self.windowTitle,
       savedAt = os.time(),
@@ -2316,112 +2350,105 @@ do
     }
   end
 
-  function ManagerProto:applyValues(valuesMap)
-    if self.destroyed then
-      return false, "Window has been closed.", nil
+  local function normalizeSetting(rec, value)
+    if rec.type == "Toggle" then
+      if type(value) == "boolean" then return value end
+    elseif rec.type == "Input" then
+      if type(value) == "string" or type(value) == "number" then return tostring(value) end
+    elseif rec.type == "Slider" then
+      local num = tonumber(value)
+      if num and num == num and math.abs(num) < math.huge then return num end
+    elseif rec.type == "Dropdown" then
+      if type(value) == "table" then
+        for index, item in pairs(value) do
+          if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #value then return nil end
+          if type(item) ~= "string" and type(item) ~= "number" then return nil end
+        end
+      elseif type(value) ~= "string" then
+        return nil
+      end
+      return normalizeDropdownValue(value, rec.multi)
     end
-    if type(valuesMap) ~= "table" then
-      return false, "Invalid config schema (missing 'values' table).", nil
+    return nil
+  end
+
+  local function applySetting(rec, rawValue, resetting, stats)
+    local ref = rec.controlRef
+    local value = normalizeSetting(rec, rawValue)
+    if value == nil or not ref or type(ref.Set) ~= "function" then
+      stats.skipped += 1
+      return
     end
-    if self.isLoadingConfig then
-      return false, "A config operation is already in progress.", nil
+    if rec.type == "Toggle" and ref.Value == value and not rec.retry then
+      stats.matched += 1
+      return
     end
 
+    local previous = ref._configApplied
+    if rec.type == "Dropdown" then ref._configApplied = not resetting end
+    local ok, result = pcall(ref.Set, ref, value)
+    if ok and result ~= false then
+      rec.retry = nil
+      stats.applied += 1
+    else
+      rec.retry = true
+      if rec.type == "Dropdown" then ref._configApplied = previous end
+      stats.failed += 1
+    end
+  end
+
+  function ManagerProto:applyValues(valuesMap, resetting)
+    if self.destroyed then return false, "Window has been closed." end
+    if self.isLoadingConfig then return false, "A configuration is already being applied." end
     self.isLoadingConfig = true
-    local appliedCount = 0
-    local matchedCount = 0
-    local skippedCount = 0
+    local stats = { applied = 0, matched = 0, skipped = 0, failed = 0 }
+    local count = #self.registry
 
-    local okRun, runErr = pcall(function()
-      -- Phase 1: Apply all non-toggle controls first (Input, Slider, Dropdown) in registration order
-      for _, rec in ipairs(self.registry) do
-        if rec.type ~= "Toggle" then
-          local rawVal = valuesMap[rec.key]
-          if rawVal ~= nil and rec.controlRef and type(rec.controlRef.Set) == "function" then
-            if rec.type == "Input" then
-              if type(rawVal) == "string" or type(rawVal) == "number" then
-                pcall(rec.controlRef.Set, rec.controlRef, tostring(rawVal))
-                appliedCount += 1
-              else
-                skippedCount += 1
-              end
-            elseif rec.type == "Slider" then
-              local num = tonumber(rawVal)
-              if num and num == num and num ~= math.huge and num ~= -math.huge then
-                pcall(rec.controlRef.Set, rec.controlRef, num, false)
-                appliedCount += 1
-              else
-                skippedCount += 1
-              end
-            elseif rec.type == "Dropdown" then
-              if type(rawVal) == "table" or type(rawVal) == "string" then
-                local normArr = normalizeDropdownValue(rawVal, rec.multi)
-                rec.controlRef._configApplied = true
-                pcall(rec.controlRef.Set, rec.controlRef, normArr)
-                appliedCount += 1
-              else
-                skippedCount += 1
-              end
-            end
-          end
+    -- Reset stops toggles first. Normal loads apply inputs before either toggle pass.
+    local function applyGroup(group)
+      for i = 1, count do
+        if self.destroyed then return end
+        local rec = self.registry[i]
+        local value = valuesMap[rec.key]
+        if resetting then value = rec.defaultValue end
+        if value ~= nil then
+          local kind = "controls"
+          if rec.type == "Toggle" then kind = value == true and "enable" or "disable" end
+          if kind == group then applySetting(rec, value, resetting, stats) end
         end
       end
-
-      -- Phase 2a: Disable toggles set to false that are currently true
-      for _, rec in ipairs(self.registry) do
-        if rec.type == "Toggle" then
-          local rawVal = valuesMap[rec.key]
-          if rawVal ~= nil and rec.controlRef and type(rec.controlRef.Set) == "function" then
-            if type(rawVal) == "boolean" then
-              if rawVal == false then
-                if rec.controlRef.Value == true then
-                  pcall(rec.controlRef.Set, rec.controlRef, false)
-                  appliedCount += 1
-                else
-                  matchedCount += 1
-                end
-              end
-            else
-              skippedCount += 1
-            end
-          end
-        end
-      end
-
-      -- Phase 2b: Enable toggles set to true that are currently false
-      for _, rec in ipairs(self.registry) do
-        if rec.type == "Toggle" then
-          local rawVal = valuesMap[rec.key]
-          if rawVal == true and rec.controlRef and type(rec.controlRef.Set) == "function" then
-            if rec.controlRef.Value ~= true then
-              pcall(rec.controlRef.Set, rec.controlRef, true)
-              appliedCount += 1
-            else
-              matchedCount += 1
-            end
-          end
-        end
-      end
-    end)
-
-    self.isLoadingConfig = false
-
-    if not okRun then
-      return false, "Failed while applying config: " .. tostring(runErr), nil
     end
-
-    return true, nil, {
-      applied = appliedCount,
-      matched = matchedCount,
-      synced = appliedCount + matchedCount,
-      skipped = skippedCount
-    }
+    local ok = pcall(function()
+      if resetting then applyGroup("disable") end
+      applyGroup("controls")
+      if not resetting then applyGroup("disable") end
+      applyGroup("enable")
+    end)
+    self.isLoadingConfig = false
+    if self.destroyed then return false, "Window has been closed." end
+    stats.synced = stats.applied + stats.matched
+    if not ok then
+      self.loadedProfile = "Incomplete"
+      self:updateStatusDisplay()
+      return false, "Could not finish applying the configuration.", stats
+    end
+    if stats.failed > 0 or stats.skipped > 0 then
+      self.loadedProfile = "Incomplete"
+      self:updateStatusDisplay()
+      return false, "Some settings could not be applied. " .. stats.synced .. " synced, "
+        .. stats.failed .. " failed, " .. stats.skipped .. " skipped.", stats
+    end
+    if not resetting and stats.synced == 0 and next(valuesMap) ~= nil then
+      return false, "No matching settings were found in this window.", stats
+    end
+    return true, nil, stats
   end
 
   function ManagerProto:saveConfig(profileName)
+    if self.destroyed then return false, "Window has been closed." end
     local fs = getFsApi()
     if not fs.canFolder or not fs.canWrite then
-      return false, "Executor does not support file saving."
+      return false, "Saving files is unavailable."
     end
     local cleanName, nameErr = sanitizeProfileName(profileName)
     if not cleanName then
@@ -2440,8 +2467,8 @@ do
 
     local filePath = self:getProfilePath(cleanName)
     local okWrite, writeErr = pcall(fs.writefile, filePath, encoded)
-    if not okWrite then
-      return false, "Failed to write config file: " .. tostring(writeErr)
+    if not okWrite or writeErr == false then
+      return false, "Could not save the configuration."
     end
 
     self.loadedProfile = cleanName
@@ -2450,9 +2477,10 @@ do
   end
 
   function ManagerProto:loadConfig(profileName)
+    if self.destroyed then return false, "Window has been closed." end
     local fs = getFsApi()
     if not fs.canRead then
-      return false, "Executor does not support file reading."
+      return false, "Reading files is unavailable."
     end
     local cleanName, nameErr = sanitizeProfileName(profileName)
     if not cleanName then
@@ -2470,12 +2498,9 @@ do
       return false, "Failed to read profile '" .. cleanName .. "'."
     end
 
-    local decoded, decErr = safeJsonDecode(raw)
-    if not decoded then
-      return false, "Profile '" .. cleanName .. "' error: " .. tostring(decErr)
-    end
-
-    local okApply, applyErr, stats = self:applyValues(decoded.values)
+    local values, decErr = decodeSnapshot(raw, self.allowCrossPlace)
+    if not values then return false, decErr end
+    local okApply, applyErr, stats = self:applyValues(values)
     if not okApply then
       return false, applyErr
     end
@@ -2488,9 +2513,10 @@ do
   end
 
   function ManagerProto:deleteConfig(profileName)
+    if self.destroyed then return false, "Window has been closed." end
     local fs = getFsApi()
     if not fs.canDelete or not fs.canRead then
-      return false, "Executor does not support deleting files."
+      return false, "Deleting files is unavailable."
     end
     local cleanName, nameErr = sanitizeProfileName(profileName)
     if not cleanName then
@@ -2504,25 +2530,28 @@ do
     end
 
     local okDel, delErr = pcall(fs.delfile, filePath)
-    if not okDel then
-      return false, "Failed to delete profile: " .. tostring(delErr)
+    if not okDel or delErr == false then
+      return false, "Could not delete the configuration."
     end
 
     local autoInfo = self:getAutoloadInfo()
-    local clearedAutoload = false
-    if autoInfo.enabled and string.lower(autoInfo.profile) == string.lower(cleanName) then
-      self:clearAutoloadConfig()
-      clearedAutoload = true
+    local clearedAutoload
+    local lowerName = string.lower(cleanName)
+    if autoInfo.enabled and string.lower(autoInfo.profile) == lowerName then
+      clearedAutoload = self:clearAutoloadConfig()
     end
 
-    if self.loadedProfile and string.lower(self.loadedProfile) == string.lower(cleanName) then
+    if self.loadedProfile and string.lower(self.loadedProfile) == lowerName then
       self.loadedProfile = "None"
     end
-    if self.selectedDropdownProfile and string.lower(self.selectedDropdownProfile) == string.lower(cleanName) then
+    if self.selectedDropdownProfile and string.lower(self.selectedDropdownProfile) == lowerName then
       self.selectedDropdownProfile = nil
     end
 
     self:refreshConfigUI(nil)
+    if clearedAutoload == false then
+      return false, "Profile deleted, but Auto-Load could not be disabled."
+    end
     if clearedAutoload then
       return true, "Deleted profile '" .. cleanName .. "' and cleared Auto-Load."
     end
@@ -2530,9 +2559,10 @@ do
   end
 
   function ManagerProto:setAutoloadConfig(profileName)
+    if self.destroyed then return false, "Window has been closed." end
     local fs = getFsApi()
     if not fs.canFolder or not fs.canWrite or not fs.canRead then
-      return false, "Executor does not support Auto-Load file storage."
+      return false, "Auto-Load storage is unavailable."
     end
     local cleanName, nameErr = sanitizeProfileName(profileName)
     if not cleanName then
@@ -2559,51 +2589,37 @@ do
     end
 
     local okWrite, writeErr = pcall(fs.writefile, self:getAutoloadPath(), encoded)
-    if not okWrite then
-      return false, "Failed to save Auto-Load settings: " .. tostring(writeErr)
+    if not okWrite or writeErr == false then
+      return false, "Could not save Auto-Load settings."
     end
 
+    self.autoInfo = { enabled = true, profile = cleanName }
     self:updateStatusDisplay()
     return true, "Auto-Load enabled for profile '" .. cleanName .. "'."
   end
 
   function ManagerProto:clearAutoloadConfig()
+    if self.destroyed then return false, "Window has been closed." end
     local fs = getFsApi()
-    if not fs.canWrite and not fs.canDelete then
-      return false, "Executor does not support file storage."
-    end
-
-    local autoPath = self:getAutoloadPath()
-    if fs.canFolder and fs.canWrite then
-      local okDir = ensureGameFolder(fs, self.gameDir)
-      if okDir then
-        local encoded = safeJsonEncode({
-          enabled = false,
-          profile = ""
-        })
-        if encoded then
-          local okWrite, writeErr = pcall(fs.writefile, autoPath, encoded)
-          if okWrite then
-            self:updateStatusDisplay()
-            return true, "Auto-Load disabled."
-          elseif fs.canDelete then
-            pcall(fs.delfile, autoPath)
-            self:updateStatusDisplay()
-            return true, "Auto-Load disabled."
-          else
-            return false, "Failed to clear Auto-Load: " .. tostring(writeErr)
-          end
-        end
+    local path = self:getAutoloadPath()
+    local cleared = false
+    if fs.canFolder and fs.canWrite and ensureGameFolder(fs, self.gameDir) then
+      local encoded = safeJsonEncode({ enabled = false, profile = "" })
+      if encoded then
+        local ok, result = pcall(fs.writefile, path, encoded)
+        cleared = ok and result ~= false
       end
     end
-
-    if fs.canDelete and fs.canRead then
-      local okExists, exists = pcall(fs.isfile, autoPath)
-      if okExists and exists == true then
-        pcall(fs.delfile, autoPath)
-      end
+    if not cleared and fs.canDelete then
+      local ok, result = pcall(fs.delfile, path)
+      cleared = ok and result ~= false
     end
-
+    if not cleared and fs.canRead then
+      local ok, exists = pcall(fs.isfile, path)
+      cleared = ok and exists == false
+    end
+    if not cleared then return false, "Could not disable Auto-Load." end
+    self.autoInfo = { enabled = false, profile = "" }
     self:updateStatusDisplay()
     return true, "Auto-Load disabled."
   end
@@ -2618,83 +2634,30 @@ do
     self.autoloadAttempted = true
 
     local autoInfo = self:getAutoloadInfo()
+    self.autoInfo = autoInfo
     if not autoInfo.enabled or autoInfo.profile == "" then
       return false, "No Auto-Load profile configured."
     end
 
     local ok, msg = self:loadConfig(autoInfo.profile)
+    if self.destroyed then return false, "Window has been closed." end
     if ok then
-      if isAutoTrigger then
-        self:notify("Config Manager", "Auto-Loaded", msg, 3.5)
-      end
-      if self.uiRefs.savedDropdown then
+      if isAutoTrigger then self:notify("Config Manager", "Auto-Loaded", msg, 3.5) end
+      if self.uiRefs.savedDropdown and self.selectedDropdownProfile ~= autoInfo.profile then
         self:refreshConfigUI(autoInfo.profile)
       end
-    elseif not isAutoTrigger then
+    else
       self:notify("Config Manager", "Auto-Load Failed", msg, 4)
     end
     return ok, msg
   end
 
   function ManagerProto:resetConfigDefaults()
-    if self.destroyed then
-      return false, "Window has been closed."
-    end
-    if self.isLoadingConfig then
-      return false, "A config operation is already in progress."
-    end
-
-    self.isLoadingConfig = true
-    local resetCount = 0
-
-    local okRun, runErr = pcall(function()
-      -- Step 1: Turn off active toggles whose default is false first so automation loops stop cleanly
-      for _, rec in ipairs(self.registry) do
-        if rec.type == "Toggle" and rec.defaultValue == false and rec.controlRef and type(rec.controlRef.Set) == "function" then
-          if rec.controlRef.Value == true then
-            pcall(rec.controlRef.Set, rec.controlRef, false)
-            resetCount += 1
-          end
-        end
-      end
-
-      -- Step 2: Restore all non-toggle defaults (Input, Slider, Dropdown)
-      for _, rec in ipairs(self.registry) do
-        if rec.type ~= "Toggle" and rec.controlRef and type(rec.controlRef.Set) == "function" then
-          if rec.type == "Slider" then
-            pcall(rec.controlRef.Set, rec.controlRef, rec.defaultValue, false)
-            resetCount += 1
-          elseif rec.type == "Input" then
-            pcall(rec.controlRef.Set, rec.controlRef, tostring(rec.defaultValue == nil and "" or rec.defaultValue))
-            resetCount += 1
-          elseif rec.type == "Dropdown" then
-            rec.controlRef._configApplied = false
-            pcall(rec.controlRef.Set, rec.controlRef, deepCopy(rec.defaultValue))
-            resetCount += 1
-          end
-        end
-      end
-
-      -- Step 3: Turn on toggles whose default is true if currently false
-      for _, rec in ipairs(self.registry) do
-        if rec.type == "Toggle" and rec.defaultValue == true and rec.controlRef and type(rec.controlRef.Set) == "function" then
-          if rec.controlRef.Value ~= true then
-            pcall(rec.controlRef.Set, rec.controlRef, true)
-            resetCount += 1
-          end
-        end
-      end
-    end)
-
-    self.isLoadingConfig = false
-
-    if not okRun then
-      return false, "Failed while resetting defaults: " .. tostring(runErr)
-    end
-
+    local ok, err, stats = self:applyValues({}, true)
+    if not ok then return false, err end
     self.loadedProfile = "Defaults"
     self:updateStatusDisplay()
-    return true, "Restored " .. tostring(resetCount) .. " setting(s) to default values."
+    return true, "Restored " .. stats.applied .. " setting(s) to default values."
   end
 
   function ManagerProto:exportConfigJson()
@@ -2703,11 +2666,9 @@ do
   end
 
   function ManagerProto:importConfigJson(jsonText)
-    local decoded, decErr = safeJsonDecode(jsonText)
-    if not decoded then
-      return false, decErr
-    end
-    local okApply, applyErr, stats = self:applyValues(decoded.values)
+    local values, decErr = decodeSnapshot(jsonText, self.allowCrossPlace)
+    if not values then return false, decErr end
+    local okApply, applyErr, stats = self:applyValues(values)
     if not okApply then
       return false, applyErr
     end
@@ -2733,23 +2694,28 @@ do
     return out
   end
 
+  -- Keep status rendering independent of file I/O during late control registration.
+  function ManagerProto:readProfileList()
+    local profiles = self:listConfigs()
+    self.profileCount = #profiles
+    self.autoInfo = self:getAutoloadInfo()
+    return profiles
+  end
+
   function ManagerProto:formatStatusText()
     local fs = getFsApi()
-    local autoInfo = self:getAutoloadInfo()
-    local profiles = self:listConfigs()
+    local autoInfo = self.autoInfo
     local autoLabel = (autoInfo.enabled and autoInfo.profile ~= "")
       and ("Enabled (" .. autoInfo.profile .. ")")
       or "Disabled"
-    local fsLabel = fs.supported
-      and "Ready (Executor file storage supported)"
-      or "Unsupported (File API unavailable; Reset & JSON Import remain usable)"
+    local fsLabel = fs.supported and "Ready" or "Unavailable. Reset and JSON import are still available."
 
     return table.concat({
       "Game Folder: " .. tostring(self.gameFolder),
       "Loaded Profile: " .. tostring(self.loadedProfile or "None"),
       "Auto-Load: " .. autoLabel,
-      "Saved Profiles: " .. tostring(#profiles) .. " | Tracked Controls: " .. tostring(#self.registry),
-      "Filesystem: " .. fsLabel
+      "Saved Profiles: " .. tostring(self.profileCount) .. " | Tracked Controls: " .. tostring(#self.registry),
+      "Storage: " .. fsLabel
     }, "\n")
   end
 
@@ -2770,7 +2736,7 @@ do
     if self.destroyed then
       return {}
     end
-    local profiles = self:listConfigs()
+    local profiles = self:readProfileList()
     local target = preferredSelection or self.selectedDropdownProfile
     local selectedArr = {}
     if type(target) == "string" and target ~= "" and table.find(profiles, target) then
@@ -2809,8 +2775,9 @@ do
     })
 
     local profilesSection = configTab:AddSection("Config Profiles", true)
-    local initialProfiles = self:listConfigs()
-    local autoInfo = self:getAutoloadInfo()
+    local initialProfiles = self:readProfileList()
+    local autoInfo = self.autoInfo
+    if self.destroyed then return end
     local initialSelection = {}
     if autoInfo.enabled and table.find(initialProfiles, autoInfo.profile) then
       initialSelection = { autoInfo.profile }
@@ -2868,7 +2835,7 @@ do
 
     profilesSection:AddButton({
       Title = "Load Selected Config",
-      Content = "Loads the selected profile using safe two-phase apply order.",
+      Content = "Applies the settings from the selected profile.",
       Icon = GetIcon("download"),
       Callback = function()
         if not self.selectedDropdownProfile or self.selectedDropdownProfile == "" then
@@ -2916,7 +2883,7 @@ do
         local fs = getFsApi()
         local list = self:refreshConfigUI(self.selectedDropdownProfile)
         if not fs.supported then
-          self:notify("Config Manager", "Filesystem Unavailable", "This executor does not support saving or listing config files.", 4)
+          self:notify("Config Manager", "Storage Unavailable", "Profiles cannot be saved or listed on this device.", 4)
         else
           self:notify("Config Manager", "Refreshed", "Found " .. tostring(#list) .. " saved profile(s).", 2.5)
         end
@@ -2966,7 +2933,7 @@ do
       Callback = function()
         local fs = getFsApi()
         if not fs.canClipboard then
-          self:notify("Config Manager", "Clipboard Unavailable", "Your executor does not support setclipboard.", 3.5)
+          self:notify("Config Manager", "Clipboard Unavailable", "Clipboard access is unavailable.", 3.5)
           return
         end
         local jsonStr, encErr = self:exportConfigJson()
@@ -2974,11 +2941,11 @@ do
           self:notify("Config Manager", "Export Failed", tostring(encErr), 3.5)
           return
         end
-        local okClip, clipErr = pcall(fs.setclipboard, jsonStr)
-        if okClip then
+        local okClip, result = pcall(fs.setclipboard, jsonStr)
+        if okClip and result ~= false then
           self:notify("Config Manager", "Copied JSON", "Current config JSON copied to clipboard (" .. tostring(#self.registry) .. " settings).", 3)
         else
-          self:notify("Config Manager", "Clipboard Error", tostring(clipErr), 3.5)
+          self:notify("Config Manager", "Clipboard Error", "Could not copy the configuration.", 3.5)
         end
       end
     })
@@ -3014,85 +2981,66 @@ do
     end
   end
 
-  function ManagerProto:startDeferredLifecycle()
-    task.spawn(function()
-      local spawnClock = os.clock()
-      local firstTabClock = nil
+  -- Start on the first real tab, even if it is created long after the window.
+  -- A single timer wakes at the next deadline. Continued registration postpones it.
+  function ManagerProto:scheduleLifecycle()
+    if self.destroyed or self.lifecycleRunning or not self.isGuiAlive() then return end
+    if self.getTabCount() == 0 then return end
+    local needsTab = self.autoConfigTab and not self.configTabMounted
+    local needsLoad = not self.autoloadAttempted and (self.uiReady or not self.deferAutoload)
+    if not needsTab and not needsLoad then return end
 
-      -- Wait for game to create at least one tab so Config tab is never tabOrder == 0
-      while not self.destroyed and self.isGuiAlive() do
-        if self.getTabCount() > 0 then
-          firstTabClock = os.clock()
-          break
-        end
-        if (os.clock() - spawnClock) > 15 then
-          return
-        end
-        task.wait(0.05)
-      end
-
-      if self.destroyed or not self.isGuiAlive() or not firstTabClock then
+    local quietTime
+    if self.uiReady then
+      quietTime = 0.05
+    elseif needsTab then
+      quietTime = self.hasCreditsTab and 0.25 or 0.7
+    else
+      quietTime = self.hasCreditsTab and 0.35 or 4
+    end
+    local deadline = self.lastActivityClock + quietTime
+    if self.lifecycleTimer then
+      if self.nextWake <= deadline then return end
+      task.cancel(self.lifecycleTimer)
+    end
+    self.nextWake = deadline
+    self.lifecycleTimer = task.delay(math.max(0, deadline - os.clock()), function()
+      self.lifecycleTimer = nil
+      if self.destroyed or not self.isGuiAlive() or self.getTabCount() == 0 then return end
+      if os.clock() < self.lastActivityClock + quietTime then
+        self:scheduleLifecycle()
         return
       end
-
-      -- Wait for game UI construction to settle before mounting Config tab
-      while not self.destroyed and self.isGuiAlive() do
-        local now = os.clock()
-        local idleFor = now - self.lastActivityClock
-        local elapsed = now - firstTabClock
-        if self.hasCreditsTab then
-          if idleFor >= 0.25 or elapsed >= 4.0 then
-            break
-          end
-        else
-          if idleFor >= 0.70 or elapsed >= 4.0 then
-            break
-          end
+      if needsTab then
+        self.lifecycleRunning = true
+        local ok, err = pcall(self.mountConfigTab, self)
+        self.lifecycleRunning = false
+        if not ok then
+          self.configTabMounted = true
+          warn("[Dyntic UI] Config tab could not be initialized", err)
         end
-        task.wait(0.05)
+        self:scheduleLifecycle()
+      elseif needsLoad and not self.autoloadAttempted then
+        local ok, err = pcall(self.loadAutoloadConfig, self, true)
+        if not ok then warn("[Dyntic UI] Auto-Load failed", err) end
       end
-
-      if self.destroyed or not self.isGuiAlive() then
-        return
-      end
-
-      if self.autoConfigTab and not self.configTabMounted then
-        pcall(self.mountConfigTab, self)
-      end
-
-      -- Wait for UI initialization (including Credits HttpGet & Runtime.UIReady = true) before Auto-Load
-      local postMountClock = os.clock()
-      while not self.destroyed and self.isGuiAlive() and not self.autoloadAttempted do
-        local now = os.clock()
-        local idleFor = now - self.lastActivityClock
-        local totalElapsed = now - firstTabClock
-        local postWait = now - postMountClock
-        if self.hasCreditsTab then
-          if idleFor >= 0.30 or postWait >= 1.2 then
-            break
-          end
-        else
-          if idleFor >= 0.95 or totalElapsed >= 4.0 then
-            break
-          end
-        end
-        task.wait(0.05)
-      end
-
-      if self.destroyed or not self.isGuiAlive() or self.autoloadAttempted then
-        return
-      end
-
-      pcall(self.loadAutoloadConfig, self, true)
     end)
   end
 
   function ManagerProto:destroy()
+    if self.destroyed then return end
     self.destroyed = true
+    if self.lifecycleTimer then
+      task.cancel(self.lifecycleTimer)
+      self.lifecycleTimer = nil
+    end
     table.clear(self.registry)
     table.clear(self.registryByKey)
     table.clear(self.keyCounts)
     table.clear(self.uiRefs)
+    self.createTabFn = nil
+    self.notifyFn = nil
+    self.syncTabOrdersFn = nil
   end
 
   function ConfigManagerModule.new(opts)
@@ -3104,6 +3052,9 @@ do
       gameFolder = gameFolder,
       gameDir = CONFIG_SUB_FOLDER .. "/" .. gameFolder,
       autoConfigTab = (opts == nil) or (opts.autoConfigTab ~= false),
+      deferAutoload = opts.deferAutoload == true,
+      allowCrossPlace = opts.allowCrossPlaceConfig == true,
+      uiReady = false,
       isGuiAlive = opts.isGuiAlive,
       getTabCount = opts.getTabCount,
       createTabFn = opts.createTabFn,
@@ -3114,6 +3065,8 @@ do
       keyCounts = {},
       uiRefs = {},
       loadedProfile = "None",
+      profileCount = 0,
+      autoInfo = { enabled = false, profile = "" },
       selectedDropdownProfile = nil,
       configNameInput = "default",
       importJsonInput = "",
@@ -3129,17 +3082,184 @@ do
   end
 end
 
+local function bindCloseDialog(Main, Close, onConfirm)
+  local ConfirmationOverlay = Custom:Create("Frame", {
+    Name = "ConfirmationOverlay",
+    BackgroundColor3 = Theme.Overlay,
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    Size = UDim2.new(1, 0, 1, 0),
+    ZIndex = 999,
+    Visible = false
+  }, Main)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 8) }, ConfirmationOverlay)
+
+  local ConfirmationModal = Custom:Create("Frame", {
+    Name = "ConfirmationModal",
+    BackgroundColor3 = Theme.ModalBg,
+    BackgroundTransparency = 0,
+    Position = UDim2.new(0.5, 0, 0.5, 0),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Size = UDim2.new(0, 264, 0, 118),
+    ZIndex = 1000,
+    ClipsDescendants = true
+  }, ConfirmationOverlay)
+
+  local ModalScale = Custom:Create("UIScale", {
+    Scale = 0.92
+  }, ConfirmationModal)
+
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 10) }, ConfirmationModal)
+  Custom:Create("UIStroke", { Color = Theme.BorderHover, Thickness = 1, Transparency = 0.25 }, ConfirmationModal)
+
+  Custom:Create("ImageLabel", {
+    Name = "WarningIcon",
+    BackgroundTransparency = 1,
+    Image = "rbxassetid://10709753149",
+    Size = UDim2.new(0, 24, 0, 24),
+    Position = UDim2.new(0, 16, 0, 16),
+    ZIndex = 1001,
+    ImageColor3 = Theme.DangerIcon
+  }, ConfirmationModal)
+
+  Custom:Create("TextLabel", {
+    Name = "ConfirmTitle",
+    Font = Fonts.Bold,
+    Text = "Close Dyntic Hub?",
+    TextColor3 = Theme.TextPrimary,
+    TextSize = 15,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    BackgroundTransparency = 1,
+    Size = UDim2.new(1, -64, 0, 18),
+    Position = UDim2.new(0, 50, 0, 14),
+    ZIndex = 1001,
+  }, ConfirmationModal)
+
+  Custom:Create("TextLabel", {
+    Name = "ConfirmText",
+    Font = Fonts.Medium,
+    Text = "Unsaved settings will be lost.",
+    TextColor3 = Theme.TextSecondary,
+    TextSize = 13,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextYAlignment = Enum.TextYAlignment.Top,
+    BackgroundTransparency = 1,
+    Size = UDim2.new(1, -64, 0, 30),
+    Position = UDim2.new(0, 50, 0, 34),
+    ZIndex = 1001,
+    TextWrapped = true
+  }, ConfirmationModal)
+
+  local ButtonContainer = Custom:Create("Frame", {
+    Name = "ButtonContainer",
+    BackgroundTransparency = 1,
+    Size = UDim2.new(1, -32, 0, 32),
+    Position = UDim2.new(0, 16, 1, -46),
+    ZIndex = 1001
+  }, ConfirmationModal)
+
+  local NoBtn = Custom:Create("TextButton", {
+    Name = "NoBtn",
+    Font = Fonts.Bold,
+    Text = "Cancel",
+    AutoButtonColor = false,
+    TextColor3 = Theme.TextPrimary,
+    TextSize = 13,
+    BackgroundColor3 = Theme.SurfaceRaised,
+    BorderSizePixel = 0,
+    Size = UDim2.new(0.48, 0, 1, 0),
+    Position = UDim2.new(0, 0, 0, 0),
+    ZIndex = 1002
+  }, ButtonContainer)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, NoBtn)
+  local noStroke = Custom:Create("UIStroke", { Color = Theme.BorderCard, Thickness = 1, Transparency = 0.2 }, NoBtn)
+  NoBtn.MouseEnter:Connect(function()
+    TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Theme.CardHover }):Play()
+    TweenService:Create(noStroke, TweenInfo.new(0.14), { Color = Theme.BorderHover }):Play()
+  end)
+  NoBtn.MouseLeave:Connect(function()
+    TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Theme.SurfaceRaised }):Play()
+    TweenService:Create(noStroke, TweenInfo.new(0.14), { Color = Theme.BorderCard }):Play()
+  end)
+
+  local YesBtn = Custom:Create("TextButton", {
+    Name = "YesBtn",
+    Font = Fonts.Bold,
+    Text = "Close UI",
+    AutoButtonColor = false,
+    TextColor3 = Theme.TextBright,
+    TextSize = 13,
+    BackgroundColor3 = Theme.DangerFill,
+    BorderSizePixel = 0,
+    Size = UDim2.new(0.48, 0, 1, 0),
+    Position = UDim2.new(0.52, 0, 0, 0),
+    ZIndex = 1002
+  }, ButtonContainer)
+  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, YesBtn)
+  YesBtn.MouseEnter:Connect(function()
+    TweenService:Create(YesBtn, TweenInfo.new(0.14), { BackgroundColor3 = Theme.DangerHover }):Play()
+  end)
+  YesBtn.MouseLeave:Connect(function()
+    TweenService:Create(YesBtn, TweenInfo.new(0.14), { BackgroundColor3 = Theme.DangerFill }):Play()
+  end)
+
+  local isModalClosing = false
+
+  local function closeUIAndModal(destroyAfter)
+    if not ConfirmationOverlay.Parent or not ConfirmationOverlay.Visible or isModalClosing then return end
+    isModalClosing = true
+    local info = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+    TweenService:Create(ModalScale, info, { Scale = 0.92 }):Play()
+    local fade = TweenService:Create(ConfirmationOverlay, info, { BackgroundTransparency = 1 })
+    fade.Completed:Once(function(state)
+      if not ConfirmationOverlay.Parent then return end
+      isModalClosing = false
+      if state ~= Enum.PlaybackState.Completed then return end
+      ConfirmationOverlay.Visible = false
+      if destroyAfter then onConfirm() end
+    end)
+    fade:Play()
+  end
+
+  Close.Activated:Connect(function(input)
+    CircleClick(Close, input)
+    if isModalClosing then return end
+    ModalScale.Scale = 0.92
+    ConfirmationOverlay.Visible = true
+    local tInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    TweenService:Create(ConfirmationOverlay, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.45 }):Play()
+    TweenService:Create(ModalScale, tInfo, { Scale = 1 }):Play()
+  end)
+
+  NoBtn.Activated:Connect(function(input)
+    CircleClick(NoBtn, input)
+    closeUIAndModal()
+  end)
+
+  YesBtn.Activated:Connect(function(input)
+    if isModalClosing or not ConfirmationOverlay.Parent then return end
+    CircleClick(YesBtn, input)
+    closeUIAndModal(true)
+  end)
+
+  return ConfirmationOverlay, closeUIAndModal
+end
+
 function Dyntic_Library:CreateWindow(Config)
   Config = type(Config) == "table" and Config or {}
   local Title = Config[1] or Config.Title or ""
   local Description = Config[2] or Config.Description or ""
   local TabWidth = Config[3] or Config["Tab Width"] or 120
-  local SizeUi = Config[4] or Config.SizeUi or UDim2.fromOffset(550, 315)
+  local requestedSize = Config[4] or Config.SizeUi
 
-  local Funcs = {}
+  if activeWindow then
+    activeWindow:Destroy()
+  end
   local Tabs = {}
-  local cfgMgr = nil
-
+  local cfgMgr
+  local destroyed = false
+  local Open_Close = OpenClose()
+  local onDestroy = Config.OnDestroy
   local TargetParent = GetSafeGuiParent()
   if TargetParent:FindFirstChild("Dyntic_UI") then
       TargetParent:FindFirstChild("Dyntic_UI"):Destroy()
@@ -3156,19 +3276,15 @@ function Dyntic_Library:CreateWindow(Config)
     return conn
   end
 
-  local function getTargetWindowScale()
-    local baseW = math.max(320, SizeUi.X.Offset)
-    local baseH = math.max(240, SizeUi.Y.Offset)
-    local cam = workspace.CurrentCamera
-    if cam then
-      local vp = cam.ViewportSize
-      if vp.X > 0 and vp.Y > 0 then
-        return math.clamp(math.min((vp.X - 24) / baseW, (vp.Y - 24) / baseH, 1), 0.72, 1)
-      end
-    end
-    return 1
+  local capturePointer = createPointerRouter(trackWindowConn)
+  makeDraggable(Open_Close, Open_Close, capturePointer, true)
+  local function measureWindow()
+    local viewport = DynticUiGui.AbsoluteSize
+    local camera = workspace.CurrentCamera
+    if (viewport.X <= 0 or viewport.Y <= 0) and camera then viewport = camera.ViewportSize end
+    return fitWindow(viewport, requestedSize, TabWidth)
   end
-  local targetWindowScale = getTargetWindowScale()
+  local SizeUi, targetWindowScale = measureWindow()
 
   local DropShadowHolder = Custom:Create("Frame", {
     BackgroundTransparency = 1,
@@ -3185,7 +3301,6 @@ function Dyntic_Library:CreateWindow(Config)
 
   local initTweenInfo = TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
   local initTween = TweenService:Create(MainScale, initTweenInfo, { Scale = targetWindowScale })
-  initTween:Play()
 
   local DropShadow = Custom:Create("ImageLabel", {
     Image = "",
@@ -3197,7 +3312,7 @@ function Dyntic_Library:CreateWindow(Config)
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
     Position = UDim2.new(0.5, 0, 0.5, 0),
-    Size = SizeUi,
+    Size = UDim2.fromScale(1, 1),
     ZIndex = 0,
     Name = "DropShadow"
   }, DropShadowHolder)
@@ -3208,7 +3323,7 @@ function Dyntic_Library:CreateWindow(Config)
     BackgroundTransparency = 0.02,
     BorderSizePixel = 0,
     Position = UDim2.new(0.5, 0, 0.5, 0),
-    Size = SizeUi,
+    Size = UDim2.fromScale(1, 1),
     Name = "Main"
   }, DropShadow)
 
@@ -3455,7 +3570,7 @@ function Dyntic_Library:CreateWindow(Config)
     Name = "ScrollTab"
   }, LayersTab)
 
-  local UIListLayout = Custom:Create("UIListLayout", {
+  Custom:Create("UIListLayout", {
     Padding = UDim.new(0, 3),
     SortOrder = Enum.SortOrder.LayoutOrder
   }, ScrollTab)
@@ -3589,11 +3704,8 @@ function Dyntic_Library:CreateWindow(Config)
     local available = math.floor((ScrollTab.AbsoluteSize.Y / currentScale) + 0.5)
     if not available or available <= 0 then return end
 
-    if CountTab * 33 <= available then
-      TabHeight = 33
-    else
-      TabHeight = math.max(22, math.floor((available - (CountTab - 1) * 3) / CountTab))
-    end
+    local minimumHeight = UserInputService.TouchEnabled and 30 or 22
+    TabHeight = math.clamp(math.floor((available - (CountTab - 1) * 3) / CountTab), minimumHeight, 33)
 
     local chooseH = math.min(14, math.max(10, math.floor(TabHeight * 0.42)))
     local chooseOffsetY = math.floor((TabHeight - chooseH) / 2)
@@ -3696,7 +3808,7 @@ function Dyntic_Library:CreateWindow(Config)
   local allDropdownOptions = {}
 
   local function getReadyScale()
-    if not DropShadowHolder or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
+    if destroyed or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
       return nil
     end
     local currentScale = MainScale and MainScale.Scale or targetWindowScale
@@ -3760,13 +3872,16 @@ function Dyntic_Library:CreateWindow(Config)
     end
 
     local function scheduleItemRefresh()
-      if pendingRefresh then
+      if destroyed or not itemFrame.Parent or pendingRefresh then return end
+      if not isItemVisibleForMeasure() then
+        itemRecord.dirty = true
+        if opts.sectionRecord then opts.sectionRecord.dirty = true end
         return
       end
       pendingRefresh = true
       task.defer(function()
         pendingRefresh = false
-        if itemRecord.refresh then
+        if not destroyed and itemRecord.refresh then
           itemRecord.refresh(false, false)
         end
       end)
@@ -3928,43 +4043,23 @@ function Dyntic_Library:CreateWindow(Config)
     -- Perform safe initial sizing (uses estimated width if window is still opening, stays dirty until settled)
     apply(true, true)
 
-    itemFrame:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-      if getReadyScale() and isItemVisibleForMeasure() then
-        scheduleItemRefresh()
-      else
-        itemRecord.dirty = true
-      end
-    end)
-
+    -- Height changes are produced by this layout pass. Only a width change
+    -- requires another measurement.
+    local lastWidth = titleLabel.AbsoluteSize.X
     titleLabel:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-      if getReadyScale() and isItemVisibleForMeasure() then
-        scheduleItemRefresh()
-      else
-        itemRecord.dirty = true
-      end
-    end)
-
-    titleLabel:GetPropertyChangedSignal("Text"):Connect(function()
-      lastTitleText = titleLabel.Text or ""
-      titleLiveFloor = 0
-      titleLiveCap = nil
-      itemRecord.dirty = true
-      if opts.sectionRecord then
-        opts.sectionRecord.dirty = true
-      end
+      local width = titleLabel.AbsoluteSize.X
+      if width == lastWidth then return end
+      lastWidth = width
       scheduleItemRefresh()
     end)
 
-    contentLabel:GetPropertyChangedSignal("Text"):Connect(function()
-      lastContentText = contentLabel.Text or ""
-      contentLiveFloor = 0
-      contentLiveCap = nil
-      itemRecord.dirty = true
-      if opts.sectionRecord then
-        opts.sectionRecord.dirty = true
-      end
+    local function onTextChanged()
+      syncTextChangeState()
+      if opts.sectionRecord then opts.sectionRecord.dirty = true end
       scheduleItemRefresh()
-    end)
+    end
+    titleLabel:GetPropertyChangedSignal("Text"):Connect(onTextChanged)
+    contentLabel:GetPropertyChangedSignal("Text"):Connect(onTextChanged)
 
     titleLabel:GetPropertyChangedSignal("TextBounds"):Connect(function()
       checkLiveTextBounds(titleLabel, true)
@@ -3975,6 +4070,7 @@ function Dyntic_Library:CreateWindow(Config)
     end)
 
     itemFrame.Destroying:Connect(function()
+      itemRecord.refresh = nil
       removeFromList(allCardItems, itemRecord)
       if tabEntry and tabEntry.items then
         removeFromList(tabEntry.items, itemRecord)
@@ -4019,9 +4115,9 @@ function Dyntic_Library:CreateWindow(Config)
     end
   end
 
-  local function refreshAllScrollFrames()
+  local function refreshVisibleScrollFrames()
     for scrollFrame, entry in pairs(trackedScrollFrames) do
-      if scrollFrame and scrollFrame.Parent and entry.refreshFn then
+      if scrollFrame.Parent and scrollFrame.Visible and entry.refreshFn then
         entry.refreshFn()
       end
     end
@@ -4078,12 +4174,12 @@ function Dyntic_Library:CreateWindow(Config)
       return
     end
     reflowTab(activeTabOrder, opts)
-    for _, optRec in ipairs(allDropdownOptions) do
-      if optRec.frame and optRec.frame.Parent and optRec.refresh then
-        optRec.refresh()
+    for page, refreshers in pairs(allDropdownOptions) do
+      if page.Parent and page.Visible then
+        for _, refresh in pairs(refreshers) do refresh() end
       end
     end
-    refreshAllScrollFrames()
+    refreshVisibleScrollFrames()
   end
 
   local function stopPostOpenReflow()
@@ -4131,27 +4227,6 @@ function Dyntic_Library:CreateWindow(Config)
   end
 
   scheduleTabReflowRef = scheduleTabReflow
-
-  local function scheduleGlobalReflow()
-    if globalReflowQueued then
-      return
-    end
-    globalReflowQueued = true
-    task.defer(function()
-      globalReflowQueued = false
-      if not DropShadowHolder or not DropShadowHolder.Parent then
-        return
-      end
-      if not isWindowOpen or not DropShadowHolder.Visible or activeWindowTween ~= nil then
-        return
-      end
-      if not getReadyScale() then
-        return
-      end
-      RecalcTabHeight()
-      reflowAllVisible({ force = true, instantSections = true })
-    end)
-  end
 
   local function applyProportionalScroll()
     local wasRestoring = isRestoringScroll
@@ -4253,6 +4328,28 @@ function Dyntic_Library:CreateWindow(Config)
   end
 
   local function cleanupWindowConnections()
+    if destroyed then return end
+    destroyed = true
+    windowAnimToken += 1
+    if activeWindow == Tabs then
+      table.clear(dynticUiLogoCallbacks)
+      activeWindow = nil
+      Dyntic_Library.Unloaded = true
+      if notificationRoot then
+        notificationRoot:Destroy()
+        notificationRoot = nil
+      end
+    end
+    if Open_Close.Parent then Open_Close.Parent:Destroy() end
+    if activeWindowTween then
+      local tween = activeWindowTween
+      activeWindowTween = nil
+      tween:Cancel()
+    end
+    if activeChooseTween then activeChooseTween:Cancel() end
+    for _, entry in pairs(tabEntries) do
+      cancelTweens(entry.tweens)
+    end
     if cfgMgr then
       cfgMgr:destroy()
     end
@@ -4278,60 +4375,69 @@ function Dyntic_Library:CreateWindow(Config)
     table.clear(allDropdownOptions)
     table.clear(trackedScrollFrames)
     table.clear(tabEntries)
+    if type(onDestroy) == "function" then
+      local ok, err = pcall(onDestroy)
+      if not ok then warn("[Dyntic UI] Window cleanup failed", err) end
+    end
   end
 
+  function Tabs:Destroy()
+    if destroyed then return end
+    cleanupWindowConnections()
+    DynticUiGui:Destroy()
+  end
   DynticUiGui.Destroying:Connect(cleanupWindowConnections)
 
-  local function bindCameraViewport(camObj)
-    if viewportConn then
-      pcall(function()
-        viewportConn:Disconnect()
-      end)
-      viewportConn = nil
-    end
-    if not camObj then
-      return
-    end
-    viewportConn = camObj:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-      targetWindowScale = getTargetWindowScale()
-      markAllItemsDirty()
-      if isWindowOpen and DropShadowHolder.Visible and activeWindowTween == nil and MainScale then
-        MainScale.Scale = targetWindowScale
-        scheduleGlobalReflow()
-      end
-    end)
-  end
-
-  bindCameraViewport(workspace.CurrentCamera)
-  trackWindowConn(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-    bindCameraViewport(workspace.CurrentCamera)
-    targetWindowScale = getTargetWindowScale()
-    markAllItemsDirty()
-    if isWindowOpen and DropShadowHolder.Visible and activeWindowTween == nil and MainScale then
-      MainScale.Scale = targetWindowScale
-      scheduleGlobalReflow()
-    end
-  end))
-
-  if MainScale then
-    MainScale:GetPropertyChangedSignal("Scale"):Connect(function()
-      if isWindowOpen and DropShadowHolder.Visible and activeWindowTween == nil and getReadyScale() then
+  local function updateViewport()
+    if destroyed or globalReflowQueued then return end
+    globalReflowQueued = true
+    task.defer(function()
+      globalReflowQueued = false
+      if destroyed or not DynticUiGui.Parent then return end
+      local size, scale = measureWindow()
+      local resizing = size ~= SizeUi or scale ~= targetWindowScale
+        or size.X.Scale ~= 0 or size.Y.Scale ~= 0
+      local live = isWindowOpen and DropShadowHolder.Visible and not activeWindowTween
+      if resizing and live then snapshotAllScrollStates() end
+      SizeUi, targetWindowScale = size, scale
+      if resizing then
         markAllItemsDirty()
-        scheduleGlobalReflow()
+        DropShadowHolder.Size = size
+        if live then
+          MainScale.Scale = scale
+          RecalcTabHeight()
+          reflowAllVisible({ force = true, instantSections = true })
+          applyExactScroll()
+        end
       end
+      constrainPosition(DropShadowHolder, DropShadowHolder.Position)
+      constrainPosition(Open_Close, Open_Close.Position)
     end)
   end
+
+  local function bindCameraViewport()
+    if destroyed then return end
+    if viewportConn then viewportConn:Disconnect() end
+    local camera = workspace.CurrentCamera
+    viewportConn = camera and camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateViewport)
+    updateViewport()
+  end
+  bindCameraViewport()
+  trackWindowConn(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindCameraViewport))
+  trackWindowConn(DynticUiGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateViewport))
 
   ScrollTab.ChildAdded:Connect(UpdateSize)
   ScrollTab.ChildRemoved:Connect(UpdateSize)
   ScrollTab:GetPropertyChangedSignal("AbsoluteSize"):Connect(RecalcTabHeight)
   registerScrollFrame(ScrollTab, UpdateSize)
-  initTween.Completed:Connect(function(state)
+  initTween.Completed:Once(function(state)
+    if destroyed then return end
     if activeWindowTween == initTween then
       activeWindowTween = nil
     end
     if state == Enum.PlaybackState.Completed and isWindowOpen and DropShadowHolder.Visible then
       MainScale.Scale = targetWindowScale
+      constrainPosition(DropShadowHolder, DropShadowHolder.Position)
       RecalcTabHeight()
       reflowAllVisible({ force = true, instantSections = true })
       local initToken = windowAnimToken
@@ -4381,7 +4487,7 @@ function Dyntic_Library:CreateWindow(Config)
     activeWindowTween = closeTween
     startWindowAnimTracking()
     closeTween:Play()
-    closeTween.Completed:Connect(function(state)
+    closeTween.Completed:Once(function(state)
       if activeWindowTween ~= closeTween or windowAnimToken ~= myToken then return end
       activeWindowTween = nil
       stopWindowAnimTracking()
@@ -4389,6 +4495,7 @@ function Dyntic_Library:CreateWindow(Config)
       DropShadowHolder.Visible = false
       isRestoringScroll = false
       if not Open_Close.Visible then Open_Close.Visible = true end
+      constrainPosition(Open_Close, Open_Close.Position)
     end)
   end
 
@@ -4406,7 +4513,8 @@ function Dyntic_Library:CreateWindow(Config)
       end)
       activeWindowTween = nil
     end
-    targetWindowScale = getTargetWindowScale()
+    SizeUi, targetWindowScale = measureWindow()
+    DropShadowHolder.Size = SizeUi
     MainScale.Scale = targetWindowScale * 0.94
     DropShadowHolder.Visible = true
     selectTab(activeTabOrder, true, true)
@@ -4416,12 +4524,13 @@ function Dyntic_Library:CreateWindow(Config)
     activeWindowTween = openTween
     startWindowAnimTracking()
     openTween:Play()
-    openTween.Completed:Connect(function(state)
+    openTween.Completed:Once(function(state)
       if activeWindowTween ~= openTween or windowAnimToken ~= myToken then return end
       activeWindowTween = nil
       stopWindowAnimTracking()
       if state ~= Enum.PlaybackState.Completed then return end
       MainScale.Scale = targetWindowScale
+      constrainPosition(DropShadowHolder, DropShadowHolder.Position)
       selectTab(activeTabOrder, true, true)
       RecalcTabHeight()
       reflowAllVisible({ force = true, instantSections = true })
@@ -4450,180 +4559,23 @@ function Dyntic_Library:CreateWindow(Config)
     if Open_Close.Visible then Open_Close.Visible = false end
   end
 
-  Min.Activated:Connect(function()
-    CircleClick(Min, Player:GetMouse().X, Player:GetMouse().Y)
+  Min.Activated:Connect(function(input)
+    CircleClick(Min, input)
     closeWindow()
   end)
 
-  Open_Close.Activated:Connect(function()
+  trackWindowConn(Open_Close.Activated:Connect(function()
     if Open_Close:GetAttribute("WasDragged") then
       Open_Close:SetAttribute("WasDragged", false)
       return
     end
     openWindow()
+  end))
+
+  local ConfirmationOverlay, closeUIAndModal = bindCloseDialog(Main, Close, function()
+    Tabs:Destroy()
   end)
-
-  local ConfirmationOverlay = Custom:Create("Frame", {
-    Name = "ConfirmationOverlay",
-    BackgroundColor3 = Theme.Overlay,
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Size = UDim2.new(1, 0, 1, 0),
-    ZIndex = 999,
-    Visible = false
-  }, Main)
-  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 8) }, ConfirmationOverlay)
-
-  local ConfirmationModal = Custom:Create("Frame", {
-    Name = "ConfirmationModal",
-    BackgroundColor3 = Theme.ModalBg,
-    BackgroundTransparency = 0,
-    Position = UDim2.new(0.5, 0, 0.5, 0),
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    Size = UDim2.new(0, 264, 0, 118),
-    ZIndex = 1000,
-    ClipsDescendants = true
-  }, ConfirmationOverlay)
-
-  local ModalScale = Custom:Create("UIScale", {
-    Scale = 0.92
-  }, ConfirmationModal)
-
-  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 10) }, ConfirmationModal)
-  Custom:Create("UIStroke", { Color = Theme.BorderHover, Thickness = 1, Transparency = 0.25 }, ConfirmationModal)
-
-  Custom:Create("ImageLabel", {
-    Name = "WarningIcon",
-    BackgroundTransparency = 1,
-    Image = "rbxassetid://10709753149",
-    Size = UDim2.new(0, 24, 0, 24),
-    Position = UDim2.new(0, 16, 0, 16),
-    ZIndex = 1001,
-    ImageColor3 = Theme.DangerIcon
-  }, ConfirmationModal)
-
-  Custom:Create("TextLabel", {
-    Name = "ConfirmTitle",
-    Font = Fonts.Bold,
-    Text = "Close Dyntic Hub?",
-    TextColor3 = Theme.TextPrimary,
-    TextSize = 15,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    BackgroundTransparency = 1,
-    Size = UDim2.new(1, -64, 0, 18),
-    Position = UDim2.new(0, 50, 0, 14),
-    ZIndex = 1001,
-  }, ConfirmationModal)
-
-  Custom:Create("TextLabel", {
-    Name = "ConfirmText",
-    Font = Fonts.Medium,
-    Text = "Running features stop until reopened.",
-    TextColor3 = Theme.TextSecondary,
-    TextSize = 13,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextYAlignment = Enum.TextYAlignment.Top,
-    BackgroundTransparency = 1,
-    Size = UDim2.new(1, -64, 0, 30),
-    Position = UDim2.new(0, 50, 0, 34),
-    ZIndex = 1001,
-    TextWrapped = true
-  }, ConfirmationModal)
-
-  local ButtonContainer = Custom:Create("Frame", {
-    Name = "ButtonContainer",
-    BackgroundTransparency = 1,
-    Size = UDim2.new(1, -32, 0, 32),
-    Position = UDim2.new(0, 16, 1, -46),
-    ZIndex = 1001
-  }, ConfirmationModal)
-
-  local NoBtn = Custom:Create("TextButton", {
-    Name = "NoBtn",
-    Font = Fonts.Bold,
-    Text = "Cancel",
-    AutoButtonColor = false,
-    TextColor3 = Theme.TextPrimary,
-    TextSize = 13,
-    BackgroundColor3 = Theme.SurfaceRaised,
-    BorderSizePixel = 0,
-    Size = UDim2.new(0.48, 0, 1, 0),
-    Position = UDim2.new(0, 0, 0, 0),
-    ZIndex = 1002
-  }, ButtonContainer)
-  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, NoBtn)
-  local noStroke = Custom:Create("UIStroke", { Color = Theme.BorderCard, Thickness = 1, Transparency = 0.2 }, NoBtn)
-  NoBtn.MouseEnter:Connect(function()
-    TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Theme.CardHover }):Play()
-    TweenService:Create(noStroke, TweenInfo.new(0.14), { Color = Theme.BorderHover }):Play()
-  end)
-  NoBtn.MouseLeave:Connect(function()
-    TweenService:Create(NoBtn, TweenInfo.new(0.14), { BackgroundColor3 = Theme.SurfaceRaised }):Play()
-    TweenService:Create(noStroke, TweenInfo.new(0.14), { Color = Theme.BorderCard }):Play()
-  end)
-
-  local YesBtn = Custom:Create("TextButton", {
-    Name = "YesBtn",
-    Font = Fonts.Bold,
-    Text = "Close UI",
-    AutoButtonColor = false,
-    TextColor3 = Theme.TextBright,
-    TextSize = 13,
-    BackgroundColor3 = Theme.DangerFill,
-    BorderSizePixel = 0,
-    Size = UDim2.new(0.48, 0, 1, 0),
-    Position = UDim2.new(0.52, 0, 0, 0),
-    ZIndex = 1002
-  }, ButtonContainer)
-  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 6) }, YesBtn)
-  YesBtn.MouseEnter:Connect(function()
-    TweenService:Create(YesBtn, TweenInfo.new(0.14), { BackgroundColor3 = Theme.DangerHover }):Play()
-  end)
-  YesBtn.MouseLeave:Connect(function()
-    TweenService:Create(YesBtn, TweenInfo.new(0.14), { BackgroundColor3 = Theme.DangerFill }):Play()
-  end)
-
-  local isModalClosing = false
-
-  local function closeUIAndModal()
-    if not ConfirmationOverlay.Visible or isModalClosing then
-      return
-    end
-    isModalClosing = true
-    local tInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-    TweenService:Create(ModalScale, tInfo, { Scale = 0.92 }):Play()
-    local tw = TweenService:Create(ConfirmationOverlay, tInfo, { BackgroundTransparency = 1 })
-    tw:Play()
-    tw.Completed:Wait()
-    ConfirmationOverlay.Visible = false
-    isModalClosing = false
-  end
-
-  Close.Activated:Connect(function()
-    CircleClick(Close, Player:GetMouse().X, Player:GetMouse().Y)
-    isModalClosing = false
-    ModalScale.Scale = 0.92
-    ConfirmationOverlay.Visible = true
-    local tInfo = TweenInfo.new(0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    TweenService:Create(ConfirmationOverlay, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.45 }):Play()
-    TweenService:Create(ModalScale, tInfo, { Scale = 1 }):Play()
-  end)
-
-  NoBtn.Activated:Connect(function()
-    CircleClick(NoBtn, Player:GetMouse().X, Player:GetMouse().Y)
-    closeUIAndModal()
-  end)
-
-  YesBtn.Activated:Connect(function()
-    CircleClick(YesBtn, Player:GetMouse().X, Player:GetMouse().Y)
-    closeUIAndModal()
-    if DynticUiGui then DynticUiGui:Destroy() end
-    if Open_Close and Open_Close.Parent then Open_Close.Parent:Destroy() end
-    if not Dyntic_Library.Unloaded then Dyntic_Library.Unloaded = true end
-  end)
-
-  DropShadowHolder.Size = SizeUi
-  MakeDraggable(Top, DropShadowHolder, trackWindowConn)
+  makeDraggable(Top, DropShadowHolder, capturePointer, false)
 
   local MoreBlur = Custom:Create("Frame", {
     BackgroundColor3 = Theme.Overlay,
@@ -4681,8 +4633,8 @@ function Dyntic_Library:CreateWindow(Config)
     TweenService:Create(MoreBlur, closeInfo, { BackgroundTransparency = 1 }):Play()
     local moveTween = TweenService:Create(DropdownSelect, closeInfo, { Position = UDim2.new(1, 178, 0.5, 0) })
     moveTween:Play()
-    moveTween.Completed:Connect(function()
-      if isDropdownClosing then
+    moveTween.Completed:Once(function()
+      if not destroyed and isDropdownClosing then
         MoreBlur.Visible = false
         isDropdownClosing = false
       end
@@ -4749,10 +4701,9 @@ function Dyntic_Library:CreateWindow(Config)
         if not activePage or not activePage.Parent or not activePage.Visible then
           return
         end
-        for _, optRec in ipairs(allDropdownOptions) do
-          if optRec.page == activePage and optRec.frame and optRec.frame.Parent and optRec.refresh then
-            optRec.refresh()
-          end
+        local refreshers = allDropdownOptions[activePage]
+        if refreshers then
+          for _, refresh in pairs(refreshers) do refresh() end
         end
         local scrollEntry = trackedScrollFrames[activePage]
         if scrollEntry and scrollEntry.refreshFn then
@@ -4762,13 +4713,13 @@ function Dyntic_Library:CreateWindow(Config)
     end
   end
 
-  -- /// Create Tab
-
-  Tabs = {}
+  -- Window-scoped configuration and tabs
   cfgMgr = ConfigManagerModule.new({
     windowTitle = Title,
     configFolder = Config.ConfigFolder,
     autoConfigTab = Config.AutoConfigTab,
+    deferAutoload = Config.DeferAutoload,
+    allowCrossPlaceConfig = Config.AllowCrossPlaceConfig,
     isGuiAlive = function()
       return DynticUiGui ~= nil and DynticUiGui.Parent ~= nil
     end,
@@ -4791,6 +4742,7 @@ function Dyntic_Library:CreateWindow(Config)
   })
 
   function Tabs:CreateTab(Config)
+    if destroyed then return nil end
     Config = type(Config) == "table" and Config or {}
     local _Name = Config[1] or Config.Name or ""
     local Icon = GetIcon(Config[2] or Config.Icon or "")
@@ -4798,10 +4750,6 @@ function Dyntic_Library:CreateWindow(Config)
     local isConfigTab = (Config.IsConfigTab == true)
     local isCreditsTab = (not isConfigTab) and (string.lower(ConfigManagerModule.trim(_Name)) == "credits")
     local tabOrder = CountTab
-
-    if cfgMgr and not isConfigTab then
-      cfgMgr:noteActivity(isCreditsTab)
-    end
 
     local ScrolLayers = Custom:Create("ScrollingFrame", {
       ScrollBarImageColor3 = Theme.BorderHover,
@@ -5006,16 +4954,17 @@ function Dyntic_Library:CreateWindow(Config)
       end
     end)
 
-    TabButton.Activated:Connect(function()
-      CircleClick(TabButton, Player:GetMouse().X, Player:GetMouse().Y)
+    TabButton.Activated:Connect(function(input)
+      CircleClick(TabButton, input)
       selectTab(tabOrder, false)
     end)
 
     --- /// Section
-   
+
     local Sections, CountSection = {}, 0
 
     function Sections:AddSection(Title, OpenSection, SectionOpts)
+      if destroyed then return nil end
       Title = Title or ""
       local sectionTitle = Title
       OpenSection = OpenSection or false
@@ -5024,7 +4973,7 @@ function Dyntic_Library:CreateWindow(Config)
       if cfgMgr and not sectionIgnoreConfig then
         cfgMgr:noteActivity(false)
       end
-  
+
       local Section = Custom:Create("Frame", {
         BackgroundColor3 = Color3.fromRGB(18, 18, 18),
         BackgroundTransparency = 0.999,
@@ -5035,7 +4984,7 @@ function Dyntic_Library:CreateWindow(Config)
         Size = UDim2.new(1, 0, 0, 30),
         Name = "Section"
       }, ScrolLayers)
-  
+
       local SectionReal = Custom:Create("Frame", {
         AnchorPoint = Vector2.new(0.5, 0),
         LayoutOrder = 1,
@@ -5043,9 +4992,9 @@ function Dyntic_Library:CreateWindow(Config)
         Size = UDim2.new(1, 0, 0, 30),
         Name = "SectionReal"
       }, Section)
-  
+
       local sectionStroke = Custom:ApplyCardStyle(SectionReal, 6)
-  
+
       local SectionButton = Custom:Create("TextButton", {
         Text = "",
         AutoButtonColor = false,
@@ -5199,8 +5148,8 @@ function Dyntic_Library:CreateWindow(Config)
             activeSectionTweens = { t1, t2, t3, t4 }
             sectionAnimCount += 1
             local myAnim = sectionAnimCount
-            t2.Completed:Connect(function()
-              if sectionAnimCount == myAnim then
+            t2.Completed:Once(function()
+              if not destroyed and sectionAnimCount == myAnim then
                 table.clear(activeSectionTweens)
                 sectionAnimating = false
                 UpdateTabCanvasSize(false)
@@ -5234,8 +5183,8 @@ function Dyntic_Library:CreateWindow(Config)
           activeSectionTweens = { t1, t2, t3, t4 }
           sectionAnimCount += 1
           local myAnim = sectionAnimCount
-          t2.Completed:Connect(function(state)
-            if sectionAnimCount == myAnim then
+          t2.Completed:Once(function(state)
+            if not destroyed and sectionAnimCount == myAnim then
               table.clear(activeSectionTweens)
               sectionAnimating = false
               local hadPendingDirty = sectionRecord and sectionRecord.dirty == true
@@ -5316,13 +5265,15 @@ function Dyntic_Library:CreateWindow(Config)
       sectionByFrame[Section] = sectionRecord
 
       Section.Destroying:Connect(function()
+        sectionAnimCount += 1
+        cancelTweens(activeSectionTweens)
         sectionByFrame[Section] = nil
         removeFromList(allSections, sectionRecord)
         removeFromList(tabSections, sectionRecord)
       end)
 
-      local function ToggleSection()
-        CircleClick(SectionButton, Player:GetMouse().X, Player:GetMouse().Y)
+      local function ToggleSection(input)
+        CircleClick(SectionButton, input)
         if OpenSection then
           OpenSection = false
           applySectionSize(true, false)
@@ -5359,6 +5310,22 @@ function Dyntic_Library:CreateWindow(Config)
       applySectionSize(false, false)
 
       local Item, ItemCount = {}, 0
+      -- Registration is shared by direct controls and FuncsV3 wrappers.
+      local function registerSetting(config, title, kind, control, defaultValue)
+        if sectionIgnoreConfig or config.IgnoreConfig == true then return end
+        cfgMgr:noteActivity(false)
+        cfgMgr:registerControl({
+          tabName = _Name,
+          sectionName = sectionTitle,
+          title = title,
+          flag = config.Flag,
+          controlType = kind,
+          controlRef = control,
+          defaultValue = defaultValue,
+          multi = control.Multi == true
+        })
+      end
+
       function Item:AddParagraph(Config)
         local Title = Config[1] or Config.Title or ""
         local Content = Config[2] or Config.Content or ""
@@ -5369,7 +5336,7 @@ function Dyntic_Library:CreateWindow(Config)
           Size = UDim2.new(1, 0, 0, 50),
           Name = "Paragraph",
         }, SectionAdd)
-      
+
         Custom:ApplyCardStyle(Paragraph, 6)
 
         local ParagraphTitle = Custom:Create("TextLabel", {
@@ -5405,7 +5372,7 @@ function Dyntic_Library:CreateWindow(Config)
           Name = "ParagraphContent",
         }, Paragraph)
 
-        local refreshParagraph = bindItemResize(Paragraph, ParagraphTitle, ParagraphContent, {
+        bindItemResize(Paragraph, ParagraphTitle, ParagraphContent, {
           widthOffset = -20,
           minContentHeight = 14,
           contentGap = 2,
@@ -5419,26 +5386,17 @@ function Dyntic_Library:CreateWindow(Config)
         })
 
         function SettingFuncs:Set(NewConfig)
-          if type(NewConfig) ~= "table" then
-            return
+          if type(NewConfig) ~= "table" or not Paragraph.Parent then return end
+          local newTitle = NewConfig[1]
+          if newTitle == nil then newTitle = NewConfig.Title end
+          local newContent = NewConfig[2]
+          if newContent == nil then newContent = NewConfig.Content end
+          if newTitle ~= nil and tostring(newTitle) ~= ParagraphTitle.Text then
+            ParagraphTitle.Text = tostring(newTitle)
           end
-          local NewTitle = NewConfig[1]
-          if NewTitle == nil then
-            NewTitle = NewConfig.Title
+          if newContent ~= nil and tostring(newContent) ~= ParagraphContent.Text then
+            ParagraphContent.Text = tostring(newContent)
           end
-          local NewContent = NewConfig[2]
-          if NewContent == nil then
-            NewContent = NewConfig.Content
-          end
-
-          if NewTitle ~= nil then
-            ParagraphTitle.Text = tostring(NewTitle)
-          end
-          if NewContent ~= nil then
-            ParagraphContent.Text = tostring(NewContent)
-          end
-
-          refreshParagraph()
         end
 
         ItemCount += 1
@@ -5487,6 +5445,7 @@ function Dyntic_Library:CreateWindow(Config)
         }, Seperator)
 
         function Sep_Funcs:Set(Config)
+          if destroyed then return end
           local Title = Config[1] or Config.Title or ""
 
           SeperatorTitle.Text = Title
@@ -5618,8 +5577,8 @@ function Dyntic_Library:CreateWindow(Config)
 
         Custom:BindCardHover(ButtonButton, Button, buttonStroke, ButtonFeatureImg)
 
-        ButtonButton.Activated:Connect(function()
-          CircleClick(ButtonButton, Player:GetMouse().X, Player:GetMouse().Y)
+        ButtonButton.Activated:Connect(function(input)
+          CircleClick(ButtonButton, input)
 
           local ok, err = pcall(Callback)
           if not ok then
@@ -5764,12 +5723,13 @@ function Dyntic_Library:CreateWindow(Config)
           TweenService:Create(FeatureFrame2, tweenInfo, { BackgroundColor3 = FrameColor, BackgroundTransparency = 0 }):Play()
         end
 
-        ToggleButton.Activated:Connect(function()
-          CircleClick(ToggleButton, Player:GetMouse().X, Player:GetMouse().Y)
+        ToggleButton.Activated:Connect(function(input)
+          CircleClick(ToggleButton, input)
           Funcs_Toggle:Set(not Funcs_Toggle.Value)
         end)
 
         function Funcs_Toggle:Set(Value)
+          if destroyed then return false end
           local boolVal = (Value == true)
           Funcs_Toggle.Value = boolVal
           ToggleAnimation(boolVal)
@@ -5777,25 +5737,11 @@ function Dyntic_Library:CreateWindow(Config)
           if not ok then
             warn("[Dyntic UI] Toggle callback error (" .. tostring(Title) .. "): " .. tostring(err))
           end
+          return ok
         end
         Funcs_Toggle:Set(Funcs_Toggle.Value)
 
-        if cfgMgr then
-          local ignoreThis = tabIgnoreConfig or sectionIgnoreConfig or (Config.IgnoreConfig == true)
-          if not ignoreThis then
-            cfgMgr:noteActivity(false)
-            cfgMgr:registerControl({
-              tabName = _Name,
-              sectionName = sectionTitle,
-              title = Title,
-              flag = Config.Flag,
-              controlType = "Toggle",
-              controlRef = Funcs_Toggle,
-              defaultValue = Default,
-              multi = false
-            })
-          end
-        end
+        registerSetting(Config, Title, "Toggle", Funcs_Toggle, Default)
 
         ItemCount += 1
         return Funcs_Toggle
@@ -5915,7 +5861,7 @@ function Dyntic_Library:CreateWindow(Config)
           BackgroundTransparency = 1,
           BorderSizePixel = 0,
           Position = UDim2.new(1, -68, 0.5, 0),
-          Size = UDim2.new(0, 124, 0, 24),
+          Size = UDim2.new(0, 124, 0, UserInputService.TouchEnabled and 36 or 24),
           Name = "SliderHit",
         }, Slider)
 
@@ -5975,23 +5921,24 @@ function Dyntic_Library:CreateWindow(Config)
         local Dragging = false
         local IsUpdatingText = false
 
-        local function Round(Number, Factor)
-          local Inv = 1 / Factor
-          local Rounded = math.floor(Number * Inv + 0.5) / Inv
-          local Decimals = 0
-          local DotPos = string.find(tostring(Factor), "%.")
-          if DotPos then
-            Decimals = #tostring(Factor) - DotPos
-          end
-          return tonumber(string.format("%." .. Decimals .. "f", Rounded)) or Rounded
+        local inverseStep = 1 / Increment
+        local stepString = tostring(Increment)
+        local dot = string.find(stepString, ".", 1, true)
+        local precision = dot and (#stepString - dot) or 0
+        local stepFormat = "%." .. precision .. "f"
+        local function roundToStep(value)
+          local rounded = math.floor(value * inverseStep + 0.5) / inverseStep
+          return tonumber(string.format(stepFormat, rounded)) or rounded
         end
 
         function Funcs_Slider:Set(Value, Silent)
+          if destroyed then return false end
           local Numeric = tonumber(Value)
           if not Numeric or Numeric ~= Numeric or Numeric == math.huge or Numeric == -math.huge then
             Numeric = Min
           end
-          Numeric = math.clamp(Round(Numeric, Increment), Min, Max)
+          Numeric = math.clamp(roundToStep(Numeric), Min, Max)
+          if Silent and Dragging and Funcs_Slider.Value == Numeric then return true end
           Funcs_Slider.Value = Numeric
 
           IsUpdatingText = true
@@ -6009,7 +5956,9 @@ function Dyntic_Library:CreateWindow(Config)
             if not ok then
               warn("[Dyntic UI] Slider callback error (" .. tostring(Title) .. "): " .. tostring(err))
             end
+            return ok
           end
+          return true
         end
 
         local function UpdateFromInputX(InputPosX)
@@ -6031,40 +5980,31 @@ function Dyntic_Library:CreateWindow(Config)
           end
         end)
 
-        SliderHit.InputBegan:Connect(function(Input)
-          if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
-            Dragging = true
-            UpdateFromInputX(Input.Position.X)
-            TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 14, 0, 14) }):Play()
-            TweenService:Create(InputStroke, HoverInfo, { Color = Theme.Accent, Transparency = 0 }):Play()
-          end
+        local function finishSliderDrag()
+          Dragging = false
+          if destroyed or not Slider.Parent then return end
+          TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 12, 0, 12) }):Play()
+          TweenService:Create(TrackStroke, HoverInfo, { Color = Theme.SliderTrackStroke, Transparency = 0.2 }):Play()
+          TweenService:Create(InputStroke, HoverInfo, { Color = Theme.BorderInput, Transparency = 0.15 }):Play()
+          local ok, err = pcall(Callback, Funcs_Slider.Value)
+          if not ok then warn("[Dyntic UI] Slider callback error", err) end
+        end
+
+        SliderHit.InputBegan:Connect(function(input)
+          if destroyed or not Slider.Parent then return end
+          local lastX = input.Position.X
+          local captured = capturePointer(input, function(position)
+            if not destroyed and Slider.Parent and position.X ~= lastX then
+              lastX = position.X
+              UpdateFromInputX(lastX)
+            end
+          end, finishSliderDrag)
+          if not captured then return end
+          Dragging = true
+          UpdateFromInputX(lastX)
+          TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 14, 0, 14) }):Play()
+          TweenService:Create(InputStroke, HoverInfo, { Color = Theme.Accent, Transparency = 0 }):Play()
         end)
-
-        trackWindowConn(UserInputService.InputEnded:Connect(function(Input)
-          if Dragging and (Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch) then
-            Dragging = false
-            if Slider.Parent then
-              TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 12, 0, 12) }):Play()
-              TweenService:Create(TrackStroke, HoverInfo, { Color = Theme.SliderTrackStroke, Transparency = 0.2 }):Play()
-              TweenService:Create(InputStroke, HoverInfo, { Color = Theme.BorderInput, Transparency = 0.15 }):Play()
-              local ok, err = pcall(Callback, Funcs_Slider.Value)
-              if not ok then
-                warn("[Dyntic UI] Slider callback error (" .. tostring(Title) .. "): " .. tostring(err))
-              end
-            end
-          end
-        end))
-
-        local _LastX = nil
-        trackWindowConn(UserInputService.InputChanged:Connect(function(Input)
-          if Dragging and Slider.Parent and (Input.UserInputType == Enum.UserInputType.MouseMovement or Input.UserInputType == Enum.UserInputType.Touch) then
-            local CurrPosX = Input.Position.X
-            if CurrPosX ~= _LastX then
-              _LastX = CurrPosX
-              UpdateFromInputX(CurrPosX)
-            end
-          end
-        end))
 
         TextBox:GetPropertyChangedSignal("Text"):Connect(function()
           if IsUpdatingText then
@@ -6096,22 +6036,7 @@ function Dyntic_Library:CreateWindow(Config)
 
         Funcs_Slider:Set(tonumber(Default))
 
-        if cfgMgr then
-          local ignoreThis = tabIgnoreConfig or sectionIgnoreConfig or (Config.IgnoreConfig == true)
-          if not ignoreThis then
-            cfgMgr:noteActivity(false)
-            cfgMgr:registerControl({
-              tabName = _Name,
-              sectionName = sectionTitle,
-              title = Title,
-              flag = Config.Flag,
-              controlType = "Slider",
-              controlRef = Funcs_Slider,
-              defaultValue = Funcs_Slider.Value,
-              multi = false
-            })
-          end
-        end
+        registerSetting(Config, Title, "Slider", Funcs_Slider, Funcs_Slider.Value)
 
         ItemCount += 1
         return Funcs_Slider
@@ -6224,6 +6149,7 @@ function Dyntic_Library:CreateWindow(Config)
         end
 
         function Funcs_Input:Set(Value)
+          if destroyed then return false end
           local strVal = tostring(Value == nil and "" or Value)
           InputTextBox.Text = strVal
           Funcs_Input.Value = strVal
@@ -6231,6 +6157,7 @@ function Dyntic_Library:CreateWindow(Config)
           if not ok then
             warn("[Dyntic UI] Input callback error (" .. tostring(Title) .. "): " .. tostring(err))
           end
+          return ok
         end
 
         InputTextBox.FocusLost:Connect(function()
@@ -6240,22 +6167,7 @@ function Dyntic_Library:CreateWindow(Config)
 
         Funcs_Input:Set(Default)
 
-        if cfgMgr then
-          local ignoreThis = tabIgnoreConfig or sectionIgnoreConfig or (Config.IgnoreConfig == true)
-          if not ignoreThis then
-            cfgMgr:noteActivity(false)
-            cfgMgr:registerControl({
-              tabName = _Name,
-              sectionName = sectionTitle,
-              title = Title,
-              flag = Config.Flag,
-              controlType = "Input",
-              controlRef = Funcs_Input,
-              defaultValue = Funcs_Input.Value,
-              multi = false
-            })
-          end
-        end
+        registerSetting(Config, Title, "Input", Funcs_Input, Funcs_Input.Value)
 
         ItemCount += 1
         return Funcs_Input
@@ -6275,20 +6187,8 @@ function Dyntic_Library:CreateWindow(Config)
         local rawDefault = (Config[5] ~= nil) and Config[5] or Config.Default
         local Callback = Config[6] or Config.Callback or function() end
 
-        local initOptions = {}
-        if type(rawOptions) == "table" then
-          for _, opt in ipairs(rawOptions) do
-            if opt ~= nil then
-              local s = tostring(opt)
-              if s ~= "" and not table.find(initOptions, s) then
-                table.insert(initOptions, s)
-              end
-            end
-          end
-        end
         local initValue = ConfigManagerModule.normalizeDropdownValue(rawDefault, Multi)
-
-        local Funcs_Dropdown = { Value = initValue, Options = initOptions, Multi = Multi, _configApplied = false }
+        local Funcs_Dropdown = { Value = initValue, Options = {}, Multi = Multi, _configApplied = false }
 
         local Dropdown = Custom:Create("Frame", {
           LayoutOrder = ItemCount,
@@ -6375,6 +6275,9 @@ function Dyntic_Library:CreateWindow(Config)
         local currentDropdownBoxHeight = 30
         local refreshDropdownSize = nil
 
+        local function onPillMeasured()
+          if OptionSelecting.Parent and not destroyed then refreshDropdownSize() end
+        end
         local function measureDropdownPillOnly()
           local selText = OptionSelecting.Text or ""
           local selOpts = {
@@ -6386,11 +6289,7 @@ function Dyntic_Library:CreateWindow(Config)
           }
           local selBounds, isExact = MeasureTextSize(selText, OptionSelecting.TextSize, OptionSelecting.Font, 116, selOpts)
           if not isExact and selText ~= "" then
-            RequestExactTextBounds(selText, OptionSelecting.TextSize, OptionSelecting.Font, 116, selOpts, function()
-              if OptionSelecting and OptionSelecting.Parent and OptionSelecting.Text == selText and refreshDropdownSize then
-                refreshDropdownSize()
-              end
-            end)
+            RequestExactTextBounds(selText, OptionSelecting.TextSize, OptionSelecting.Font, 116, selOpts, onPillMeasured)
           end
           local selH = selBounds and math.max(14, selBounds.Y) or 14
           currentDropdownBoxHeight = math.max(30, selH + 10)
@@ -6417,10 +6316,7 @@ function Dyntic_Library:CreateWindow(Config)
           onResized = UpdateSizeSection
         })
 
-        local function UpdateDropdownLayout()
-          measureDropdownPillOnly()
-          refreshDropdownSize()
-        end
+        local UpdateDropdownLayout = refreshDropdownSize
 
         local OptionImg = Custom:Create("ImageLabel", {
           Image = "rbxassetid://10709790948",
@@ -6473,6 +6369,13 @@ function Dyntic_Library:CreateWindow(Config)
           Name = "ScrollSelect",
         }, DropdownFolder)
         dropdownPages[dropdownOrder] = ScrollSelect
+        local optionRefreshers = {}
+        allDropdownOptions[ScrollSelect] = optionRefreshers
+        ScrollSelect.Destroying:Connect(function()
+          allDropdownOptions[ScrollSelect] = nil
+          dropdownPages[dropdownOrder] = nil
+          table.clear(optionRefreshers)
+        end)
 
         local DropListLayout = Custom:Create("UIListLayout", {
           Padding = UDim.new(0, 3),
@@ -6562,6 +6465,7 @@ function Dyntic_Library:CreateWindow(Config)
         local optionFrames = {}
 
         function Funcs_Dropdown:Clear()
+          if destroyed then return end
           for _, DropFrame in pairs(ScrollSelect:GetChildren()) do
             if DropFrame.Name == "Option" then
               DropFrame:Destroy()
@@ -6583,23 +6487,24 @@ function Dyntic_Library:CreateWindow(Config)
         end
 
         function Funcs_Dropdown:Set(Value, Silent)
+          if destroyed then return false end
           local normalized = ConfigManagerModule.normalizeDropdownValue(Value, Multi)
 
           for _, selItem in ipairs(normalized) do
             if not optionFrames[selItem] or not optionFrames[selItem].Parent then
               Funcs_Dropdown:AddOption(selItem)
             end
-            if not table.find(Funcs_Dropdown.Options, selItem) then
-              table.insert(Funcs_Dropdown.Options, selItem)
-            end
+
           end
 
           Funcs_Dropdown.Value = normalized
 
-          for _, Drop in pairs(ScrollSelect:GetChildren()) do
-            if Drop:IsA("Frame") and Drop.Name == "Option" then
-              local isTextFound = table.find(Funcs_Dropdown.Value, Drop.OptionText.Text) ~= nil
-              local tweenInfoInOut = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+          local selected = {}
+          for _, key in ipairs(normalized) do selected[key] = true end
+          local tweenInfoInOut = TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+          for name, Drop in pairs(optionFrames) do
+            if Drop.Parent then
+              local isTextFound = selected[name] == true
 
               local Size = isTextFound and UDim2.new(0, 3, 0, 14) or UDim2.new(0, 0, 0, 0)
               local BgColor = isTextFound and Theme.TabActiveBg or Theme.TabHoverBg
@@ -6624,10 +6529,13 @@ function Dyntic_Library:CreateWindow(Config)
             if not ok then
               warn("[Dyntic UI] Dropdown callback error (" .. tostring(Title) .. "): " .. tostring(err))
             end
+            return ok
           end
+          return true
         end
 
         function Funcs_Dropdown:AddOption(OptionName)
+          if destroyed then return end
           OptionName = tostring(OptionName == nil and "Option" or OptionName)
           if OptionName == "" then
             return
@@ -6648,9 +6556,7 @@ function Dyntic_Library:CreateWindow(Config)
             Name = "Option"
           }, ScrollSelect)
           optionFrames[OptionName] = Option
-          if not table.find(Funcs_Dropdown.Options, OptionName) then
-            table.insert(Funcs_Dropdown.Options, OptionName)
-          end
+          table.insert(Funcs_Dropdown.Options, OptionName)
 
           Custom:Create("UICorner", {
             CornerRadius = UDim.new(0, 5)
@@ -6725,14 +6631,9 @@ function Dyntic_Library:CreateWindow(Config)
             end
           end
 
-          local optRecord = {
-            frame = Option,
-            page = ScrollSelect,
-            refresh = UpdateOptionSize
-          }
-          table.insert(allDropdownOptions, optRecord)
+          optionRefreshers[Option] = UpdateOptionSize
           Option.Destroying:Connect(function()
-            removeFromList(allDropdownOptions, optRecord)
+            optionRefreshers[Option] = nil
           end)
 
           UpdateOptionSize()
@@ -6753,9 +6654,9 @@ function Dyntic_Library:CreateWindow(Config)
           }, Option)
 
           Custom:Create("UICorner", { CornerRadius = UDim.new(1, 0) }, ChooseFrame)
-  
-          OptionButton.Activated:Connect(function()
-            CircleClick(OptionButton, Player:GetMouse().X, Player:GetMouse().Y)
+
+          OptionButton.Activated:Connect(function(input)
+            CircleClick(OptionButton, input)
 
             local nextVal = {}
             for _, existing in ipairs(Funcs_Dropdown.Value) do
@@ -6774,22 +6675,24 @@ function Dyntic_Library:CreateWindow(Config)
 
             Funcs_Dropdown:Set(nextVal)
           end)
-        
+
           UpdateCanvasSize()
 
           DropCount += 1
         end
 
         function Funcs_Dropdown:Refresh(RefreshList, Selecting)
+          if destroyed then return end
           local prevValue = ConfigManagerModule.deepCopy(Funcs_Dropdown.Value)
           local hadConfigLoaded = (Funcs_Dropdown._configApplied == true)
 
-          local cleanList = {}
+          local cleanList, seen = {}, {}
           if type(RefreshList) == "table" then
             for _, Drop in ipairs(RefreshList) do
               if Drop ~= nil then
                 local s = tostring(Drop)
-                if s ~= "" and not table.find(cleanList, s) then
+                if s ~= "" and not seen[s] then
+                  seen[s] = true
                   table.insert(cleanList, s)
                 end
               end
@@ -6802,7 +6705,7 @@ function Dyntic_Library:CreateWindow(Config)
           elseif hadConfigLoaded and type(prevValue) == "table" and #prevValue > 0 then
             targetSelection = {}
             for _, itemVal in ipairs(prevValue) do
-              if #cleanList == 0 or table.find(cleanList, itemVal) then
+              if #cleanList == 0 or seen[itemVal] then
                 table.insert(targetSelection, itemVal)
               end
             end
@@ -6819,29 +6722,13 @@ function Dyntic_Library:CreateWindow(Config)
             Funcs_Dropdown:AddOption(Drop)
           end
 
-          Funcs_Dropdown.Options = cleanList
           Funcs_Dropdown:Set(targetSelection)
         end
-      
-        Funcs_Dropdown:Refresh(Funcs_Dropdown.Options, Funcs_Dropdown.Value)
 
-        if cfgMgr then
-          local ignoreThis = tabIgnoreConfig or sectionIgnoreConfig or (Config.IgnoreConfig == true)
-          if not ignoreThis then
-            cfgMgr:noteActivity(false)
-            cfgMgr:registerControl({
-              tabName = _Name,
-              sectionName = sectionTitle,
-              title = Title,
-              flag = Config.Flag,
-              controlType = "Dropdown",
-              controlRef = Funcs_Dropdown,
-              defaultValue = ConfigManagerModule.deepCopy(Funcs_Dropdown.Value),
-              multi = Multi
-            })
-          end
-        end
-      
+        Funcs_Dropdown:Refresh(rawOptions, initValue)
+
+        registerSetting(Config, Title, "Dropdown", Funcs_Dropdown, Funcs_Dropdown.Value)
+
         ItemCount += 1
         CountDropdown += 1
         return Funcs_Dropdown
@@ -6854,15 +6741,21 @@ function Dyntic_Library:CreateWindow(Config)
 
     CountTab += 1
     syncTabLayoutOrders()
+    if not isConfigTab then cfgMgr:noteActivity(isCreditsTab) end
     return Sections
   end
 
   function Tabs:ToggleUI()
-      if isWindowOpen then
-          closeWindow()
-      else
-          openWindow()
-      end
+    if destroyed then return end
+    if isWindowOpen then
+      closeWindow()
+    else
+      openWindow()
+    end
+  end
+
+  function Tabs:MarkUIReady()
+    cfgMgr:markUIReady()
   end
 
   function Tabs:SaveConfig(profileName)
@@ -6901,11 +6794,10 @@ function Dyntic_Library:CreateWindow(Config)
     return cfgMgr:getRegistry()
   end
 
-  cfgMgr:startDeferredLifecycle()
-
+  activeWindow = Tabs
+  Dyntic_Library.Unloaded = false
+  initTween:Play()
   return Tabs
 end
 
-
-
-  return Dyntic_Library
+return Dyntic_Library
