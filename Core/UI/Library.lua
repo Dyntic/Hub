@@ -3245,6 +3245,64 @@ local function bindCloseDialog(Main, Close, onConfirm)
   return ConfirmationOverlay, closeUIAndModal
 end
 
+-- One shortcut belongs to the window, even when several tabs contain settings.
+local function createWindowShortcut(addButton, track)
+  local key = Enum.KeyCode.RightControl
+  local label, timeout
+  local shortcut = {}
+
+  local function description()
+    local name = key.Name:gsub("(%l)(%u)", "%1 %2"):gsub("Control", "Ctrl")
+    return "Press " .. name .. " to minimize or restore the window. Select to change."
+  end
+
+  local function resetPrompt()
+    timeout = nil
+    if label.Parent then label.Text = description() end
+  end
+
+  function shortcut.cancel()
+    if not timeout then return end
+    task.cancel(timeout)
+    resetPrompt()
+  end
+
+  label = addButton({
+    Title = "Window shortcut",
+    Content = description(),
+    Callback = function()
+      if timeout then
+        shortcut.cancel()
+        return
+      end
+      label.Text = "Press a key within 8 seconds. Press Esc to cancel."
+      timeout = task.delay(8, resetPrompt)
+    end
+  })
+
+  track(UserInputService.WindowFocusReleased:Connect(shortcut.cancel))
+  track(UserInputService.TextBoxFocused:Connect(shortcut.cancel))
+
+  function shortcut.shouldToggle(input, processed)
+    if input.UserInputType ~= Enum.UserInputType.Keyboard then return false end
+    if input.KeyCode == Enum.KeyCode.Escape then
+      shortcut.cancel()
+      return false
+    end
+    if processed or input.KeyCode == Enum.KeyCode.Unknown or UserInputService:GetFocusedTextBox() then
+      return false
+    end
+    if timeout then
+      key = input.KeyCode
+      shortcut.cancel()
+      return false
+    end
+    return input.KeyCode == key
+  end
+
+  return shortcut
+end
+
 function Dyntic_Library:CreateWindow(Config)
   Config = type(Config) == "table" and Config or {}
   local Title = Config[1] or Config.Title or ""
@@ -3259,6 +3317,7 @@ function Dyntic_Library:CreateWindow(Config)
   local cfgMgr
   local destroyed = false
   local Open_Close = OpenClose()
+  local windowShortcut, shortcutAdded
   local onDestroy = Config.OnDestroy
   local TargetParent = GetSafeGuiParent()
   if TargetParent:FindFirstChild("Dyntic_UI") then
@@ -4330,6 +4389,7 @@ function Dyntic_Library:CreateWindow(Config)
   local function cleanupWindowConnections()
     if destroyed then return end
     destroyed = true
+    if windowShortcut then windowShortcut.cancel() end
     windowAnimToken += 1
     if activeWindow == Tabs then
       table.clear(dynticUiLogoCallbacks)
@@ -4463,6 +4523,7 @@ function Dyntic_Library:CreateWindow(Config)
   end)
 
   local function closeWindow()
+    if windowShortcut then windowShortcut.cancel() end
     if not isWindowOpen and not DropShadowHolder.Visible then return end
     windowAnimToken += 1
     local myToken = windowAnimToken
@@ -4645,6 +4706,15 @@ function Dyntic_Library:CreateWindow(Config)
   closeDropdownRef = closeDropdown
 
   trackWindowConn(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if destroyed then return end
+    if windowShortcut then
+      if ConfirmationOverlay.Visible or MoreBlur.Visible then
+        windowShortcut.cancel()
+      elseif windowShortcut.shouldToggle(input, gameProcessed) then
+        Tabs:ToggleUI()
+        return
+      end
+    end
     if gameProcessed then
       return
     end
@@ -5482,12 +5552,11 @@ function Dyntic_Library:CreateWindow(Config)
         return LineFuncs
       end
 
-      function Item:AddButton(Config)
+      local function addButton(Config)
         local Title = Config[1] or Config.Title or ""
         local Content = Config[2] or Config.Content or ""
         local Icon = Config[3] or Config.Icon or "rbxassetid://7734010488"
         local Callback = Config[4] or Config.Callback or function() end
-        local Funcs_Button = {}
 
         local Button = Custom:Create("Frame", {
           Name = "Button",
@@ -5591,7 +5660,25 @@ function Dyntic_Library:CreateWindow(Config)
         end
 
         ItemCount += 1
-        return Funcs_Button
+        return ButtonContent
+      end
+
+      function Item:AddButton(Config)
+        addButton(Config)
+        return {}
+      end
+
+      function Item:AddWindowShortcut()
+        if destroyed or shortcutAdded then return end
+        shortcutAdded = true
+        if UserInputService.KeyboardEnabled then
+          windowShortcut = createWindowShortcut(addButton, trackWindowConn)
+        else
+          self:AddParagraph({
+            Title = "Window controls",
+            Content = "Tap the minus button to minimize the window. Tap the Dyntic icon to restore it."
+          })
+        end
       end
 
       function Item:AddToggle(Config)
