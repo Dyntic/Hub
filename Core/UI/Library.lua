@@ -5,6 +5,7 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local VirtualUser = game:GetService("VirtualUser")
 local TextService = game:GetService("TextService")
+local HttpService = game:GetService("HttpService")
 
 local function ResolveFont(name, fallback)
   local ok, font = pcall(function()
@@ -44,8 +45,8 @@ local function GetSafeGuiParent()
   return Player:WaitForChild("PlayerGui")
 end
 
-local TEXT_WIDTH_SAFETY_PAD = 6
-local TEXT_HEIGHT_SAFETY_PAD = 4
+local TEXT_WIDTH_SAFETY_PAD = 2
+local TEXT_HEIGHT_SAFETY_PAD = 2
 local TITLE_HEIGHT_SAFETY_PAD = 2
 local CARD_PAD_TOP = 9
 local CARD_PAD_BOTTOM = 7
@@ -171,7 +172,7 @@ local function MeasureTextSize(text, textSize, font, maxWidth, opts)
     return Vector2.new(math.ceil(cached.X), adjY), true
   end
 
-  local fallbackWidth = math.max(10, math.floor(safeWidth * 0.96))
+  local fallbackWidth = math.max(10, math.floor(safeWidth))
   local ok, bounds = pcall(function()
     return TextService:GetTextSize(text, size, font, Vector2.new(fallbackWidth, 10000))
   end)
@@ -324,6 +325,13 @@ local function ResizeCardItem(itemFrame, titleLabel, contentLabel, opts)
   if type(opts.titleMinExtraY) == "number" and opts.titleMinExtraY > titleH then
     titleH = opts.titleMinExtraY
   end
+  if type(opts.titleMaxLiveY) == "number" and opts.titleMaxLiveY > 0 and opts.titleMaxLiveY < titleH then
+    local explicitTitleLines = CountExplicitLines(titleText)
+    local titleFloor = ComputeAdjustedHeight(0, titleLabel.TextSize or 14, titleLabel.LineHeight or 1, explicitTitleLines, TITLE_HEIGHT_SAFETY_PAD)
+    if opts.titleMaxLiveY >= titleFloor then
+      titleH = math.max(minTitleH, opts.titleMaxLiveY)
+    end
+  end
 
   local contentH = minContentH
   local contentExact = true
@@ -345,6 +353,13 @@ local function ResizeCardItem(itemFrame, titleLabel, contentLabel, opts)
     end
     if type(opts.contentMinExtraY) == "number" and opts.contentMinExtraY > contentH then
       contentH = opts.contentMinExtraY
+    end
+    if type(opts.contentMaxLiveY) == "number" and opts.contentMaxLiveY > 0 and opts.contentMaxLiveY < contentH then
+      local explicitContentLines = CountExplicitLines(contentText)
+      local contentFloor = ComputeAdjustedHeight(0, contentLabel.TextSize or 13, contentLabel.LineHeight or 1, explicitContentLines, TEXT_HEIGHT_SAFETY_PAD)
+      if opts.contentMaxLiveY >= contentFloor then
+        contentH = math.max(minContentH, opts.contentMaxLiveY)
+      end
     end
   elseif opts.hideWhenEmpty then
     contentH = 0
@@ -1946,7 +1961,1176 @@ function Dyntic_Library:SetNotification(Config)
   return Notification
 end
 
+local ConfigManagerModule = {}
+do
+  local CONFIG_ROOT_FOLDER = "DynticHub"
+  local CONFIG_SUB_FOLDER = "DynticHub/Configs"
+  local AUTOLOAD_FILENAME = "_autoload.json"
+  local MAX_PROFILE_NAME_LEN = 40
+
+  local function trimString(value)
+    return (tostring(value == nil and "" or value):gsub("^%s+", ""):gsub("%s+$", ""))
+  end
+
+  local function cleanKeySegment(value, fallback)
+    local cleaned = trimString(value):gsub("[%c]+", " "):gsub("%s+", " ")
+    if cleaned == "" then
+      return fallback or "Untitled"
+    end
+    return cleaned
+  end
+
+  local function deepCopy(val, seen)
+    if type(val) ~= "table" then
+      return val
+    end
+    seen = seen or {}
+    if seen[val] then
+      return seen[val]
+    end
+    local copy = {}
+    seen[val] = copy
+    for k, v in pairs(val) do
+      copy[deepCopy(k, seen)] = deepCopy(v, seen)
+    end
+    return copy
+  end
+
+  local function normalizeDropdownValue(val, isMulti)
+    local result = {}
+    local seen = {}
+    local function push(item)
+      if item == nil then
+        return
+      end
+      local s = tostring(item)
+      if s ~= "" and not seen[s] then
+        seen[s] = true
+        table.insert(result, s)
+      end
+    end
+
+    if type(val) == "string" then
+      push(val)
+    elseif type(val) == "table" then
+      for _, item in ipairs(val) do
+        if type(item) == "string" or type(item) == "number" then
+          push(item)
+        end
+      end
+    end
+
+    if not isMulti and #result > 1 then
+      return { result[1] }
+    end
+    return result
+  end
+
+  local function sanitizeFolderName(raw)
+    local cleaned = trimString(raw)
+    cleaned = cleaned:gsub('[\\/:%*%?"<>|%c]', "")
+    cleaned = trimString(cleaned)
+    if cleaned == "" or cleaned == "." or cleaned == ".." then
+      return nil
+    end
+    if #cleaned > 64 then
+      cleaned = trimString(cleaned:sub(1, 64))
+    end
+    if cleaned == "" or cleaned == "." or cleaned == ".." then
+      return nil
+    end
+    return cleaned
+  end
+
+  local function sanitizeProfileName(raw)
+    local cleaned = trimString(raw)
+    cleaned = cleaned:gsub('[\\/:%*%?"<>|%c]', "")
+    cleaned = trimString(cleaned)
+    if cleaned == "" then
+      return nil, "Profile name cannot be empty."
+    end
+    if cleaned == "." or cleaned == ".." then
+      return nil, "Profile name cannot be '.' or '..'."
+    end
+    if string.lower(cleaned) == "_autoload" then
+      return nil, "'_autoload' is a reserved internal name."
+    end
+    if #cleaned > MAX_PROFILE_NAME_LEN then
+      cleaned = trimString(cleaned:sub(1, MAX_PROFILE_NAME_LEN))
+      if cleaned == "" or cleaned == "." or cleaned == ".." or string.lower(cleaned) == "_autoload" then
+        return nil, "Profile name is invalid after length limit."
+      end
+    end
+    return cleaned, nil
+  end
+
+  local function resolveExecFn(directRef, keyName)
+    if type(directRef) == "function" then
+      return directRef
+    end
+    if type(getgenv) == "function" then
+      local ok, env = pcall(getgenv)
+      if ok and type(env) == "table" and type(env[keyName]) == "function" then
+        return env[keyName]
+      end
+    end
+    return nil
+  end
+
+  local function getFsApi()
+    local api = {
+      isfolder = resolveExecFn(isfolder, "isfolder"),
+      makefolder = resolveExecFn(makefolder, "makefolder"),
+      isfile = resolveExecFn(isfile, "isfile"),
+      readfile = resolveExecFn(readfile, "readfile"),
+      writefile = resolveExecFn(writefile, "writefile"),
+      delfile = resolveExecFn(delfile, "delfile"),
+      listfiles = resolveExecFn(listfiles, "listfiles"),
+      setclipboard = resolveExecFn(setclipboard, "setclipboard")
+        or resolveExecFn(toclipboard, "toclipboard")
+        or resolveExecFn(set_clipboard, "set_clipboard")
+    }
+    api.canRead = (api.isfile ~= nil and api.readfile ~= nil)
+    api.canWrite = (api.writefile ~= nil)
+    api.canFolder = (api.isfolder ~= nil and api.makefolder ~= nil)
+    api.canList = (api.listfiles ~= nil)
+    api.canDelete = (api.delfile ~= nil)
+    api.canClipboard = (api.setclipboard ~= nil)
+    api.supported = (api.canRead and api.canWrite and api.canFolder and api.canList)
+    return api
+  end
+
+  local function ensureGameFolder(fs, gameDir)
+    if not fs.canFolder then
+      return false, "Executor does not support folder filesystem APIs."
+    end
+    local segments = { CONFIG_ROOT_FOLDER, CONFIG_SUB_FOLDER, gameDir }
+    for _, folderPath in ipairs(segments) do
+      local okExists, exists = pcall(fs.isfolder, folderPath)
+      if not okExists or exists ~= true then
+        local okMake, errMake = pcall(fs.makefolder, folderPath)
+        if not okMake then
+          local recheckOk, recheckExists = pcall(fs.isfolder, folderPath)
+          if not recheckOk or recheckExists ~= true then
+            return false, "Failed to create folder '" .. folderPath .. "': " .. tostring(errMake)
+          end
+        end
+      end
+    end
+    return true, nil
+  end
+
+  local function safeJsonEncode(payload)
+    local ok, result = pcall(HttpService.JSONEncode, HttpService, payload)
+    if not ok or type(result) ~= "string" then
+      return nil, "Failed to encode JSON: " .. tostring(result)
+    end
+    return result, nil
+  end
+
+  local function safeJsonDecode(rawText)
+    if type(rawText) ~= "string" or trimString(rawText) == "" then
+      return nil, "Config data is empty."
+    end
+    local ok, decoded = pcall(HttpService.JSONDecode, HttpService, rawText)
+    if not ok or type(decoded) ~= "table" then
+      return nil, "Invalid or corrupted JSON format."
+    end
+    return decoded, nil
+  end
+
+  ConfigManagerModule.trim = trimString
+  ConfigManagerModule.deepCopy = deepCopy
+  ConfigManagerModule.normalizeDropdownValue = normalizeDropdownValue
+
+  local ManagerProto = {}
+  ManagerProto.__index = ManagerProto
+
+  function ManagerProto:notify(title, desc, content, delay)
+    if self.destroyed then
+      return
+    end
+    if type(self.notifyFn) == "function" then
+      pcall(self.notifyFn, title or "Config Manager", desc or "", content or "", delay or 3.5)
+    end
+  end
+
+  function ManagerProto:noteActivity(isCredits)
+    if self.destroyed then
+      return
+    end
+    self.lastActivityClock = os.clock()
+    if isCredits then
+      self.hasCreditsTab = true
+    end
+  end
+
+  function ManagerProto:registerControl(entryOpts)
+    if self.destroyed or type(entryOpts) ~= "table" then
+      return nil
+    end
+    local tabSeg = cleanKeySegment(entryOpts.tabName, "Tab")
+    local secSeg = cleanKeySegment(entryOpts.sectionName, "Section")
+    local titleSeg = cleanKeySegment(entryOpts.title, entryOpts.controlType or "Control")
+
+    local baseKey
+    if type(entryOpts.flag) == "string" and trimString(entryOpts.flag) ~= "" then
+      baseKey = trimString(entryOpts.flag)
+    else
+      baseKey = tabSeg .. "/" .. secSeg .. "/" .. titleSeg
+    end
+
+    local finalKey = baseKey
+    if self.registryByKey[finalKey] then
+      local idx = (self.keyCounts[baseKey] or 1) + 1
+      finalKey = baseKey .. " (" .. tostring(idx) .. ")"
+      while self.registryByKey[finalKey] do
+        idx += 1
+        finalKey = baseKey .. " (" .. tostring(idx) .. ")"
+      end
+      self.keyCounts[baseKey] = idx
+    else
+      self.keyCounts[baseKey] = 1
+    end
+
+    local record = {
+      key = finalKey,
+      type = entryOpts.controlType,
+      controlRef = entryOpts.controlRef,
+      defaultValue = deepCopy(entryOpts.defaultValue),
+      multi = (entryOpts.multi == true),
+      order = #self.registry + 1
+    }
+    table.insert(self.registry, record)
+    self.registryByKey[finalKey] = record
+
+    if self.configTabMounted then
+      self:updateStatusDisplay()
+    end
+
+    return record
+  end
+
+  function ManagerProto:getProfilePath(profileName)
+    return self.gameDir .. "/" .. profileName .. ".json"
+  end
+
+  function ManagerProto:getAutoloadPath()
+    return self.gameDir .. "/" .. AUTOLOAD_FILENAME
+  end
+
+  function ManagerProto:listConfigs()
+    local fs = getFsApi()
+    if not fs.canFolder or not fs.canList then
+      return {}
+    end
+    local okExists, exists = pcall(fs.isfolder, self.gameDir)
+    if not okExists or exists ~= true then
+      return {}
+    end
+    local okList, files = pcall(fs.listfiles, self.gameDir)
+    if not okList or type(files) ~= "table" then
+      return {}
+    end
+    local profiles = {}
+    local seen = {}
+    for _, filePath in ipairs(files) do
+      if type(filePath) == "string" then
+        local normalized = filePath:gsub("\\", "/")
+        local base = normalized:match("([^/]+)$") or normalized
+        if #base > 5 and string.lower(base:sub(-5)) == ".json" then
+          local rawName = base:sub(1, #base - 5)
+          local cleanName = sanitizeProfileName(rawName)
+          if cleanName and not seen[cleanName] then
+            seen[cleanName] = true
+            table.insert(profiles, cleanName)
+          end
+        end
+      end
+    end
+    table.sort(profiles, function(a, b)
+      local la, lb = string.lower(a), string.lower(b)
+      if la ~= lb then
+        return la < lb
+      end
+      return a < b
+    end)
+    return profiles
+  end
+
+  function ManagerProto:getAutoloadInfo()
+    local fs = getFsApi()
+    if not fs.canRead then
+      return { enabled = false, profile = "" }
+    end
+    local autoPath = self:getAutoloadPath()
+    local okFile, exists = pcall(fs.isfile, autoPath)
+    if not okFile or exists ~= true then
+      return { enabled = false, profile = "" }
+    end
+    local okRead, raw = pcall(fs.readfile, autoPath)
+    if not okRead or type(raw) ~= "string" then
+      return { enabled = false, profile = "" }
+    end
+    local decoded = safeJsonDecode(raw)
+    if type(decoded) ~= "table" then
+      return { enabled = false, profile = "" }
+    end
+    local enabled = (decoded.enabled == true)
+    local prof = sanitizeProfileName(decoded.profile or "") or ""
+    if not enabled or prof == "" then
+      return { enabled = false, profile = "" }
+    end
+    return { enabled = true, profile = prof }
+  end
+
+  function ManagerProto:buildSnapshot()
+    local values = {}
+    for _, rec in ipairs(self.registry) do
+      local ref = rec.controlRef
+      if ref ~= nil then
+        if rec.type == "Toggle" then
+          values[rec.key] = (ref.Value == true)
+        elseif rec.type == "Slider" then
+          local num = tonumber(ref.Value)
+          if num and num == num and num ~= math.huge and num ~= -math.huge then
+            values[rec.key] = num
+          else
+            values[rec.key] = rec.defaultValue
+          end
+        elseif rec.type == "Input" then
+          local liveStr = (type(ref.GetRawText) == "function") and ref:GetRawText() or ref.Value
+          values[rec.key] = tostring(liveStr == nil and "" or liveStr)
+        elseif rec.type == "Dropdown" then
+          values[rec.key] = normalizeDropdownValue(ref.Value, rec.multi)
+        end
+      end
+    end
+
+    return {
+      version = 1,
+      placeId = game.PlaceId,
+      title = self.windowTitle,
+      savedAt = os.time(),
+      values = values
+    }
+  end
+
+  function ManagerProto:applyValues(valuesMap)
+    if self.destroyed then
+      return false, "Window has been closed.", nil
+    end
+    if type(valuesMap) ~= "table" then
+      return false, "Invalid config schema (missing 'values' table).", nil
+    end
+    if self.isLoadingConfig then
+      return false, "A config operation is already in progress.", nil
+    end
+
+    self.isLoadingConfig = true
+    local appliedCount = 0
+    local matchedCount = 0
+    local skippedCount = 0
+
+    local okRun, runErr = pcall(function()
+      -- Phase 1: Apply all non-toggle controls first (Input, Slider, Dropdown) in registration order
+      for _, rec in ipairs(self.registry) do
+        if rec.type ~= "Toggle" then
+          local rawVal = valuesMap[rec.key]
+          if rawVal ~= nil and rec.controlRef and type(rec.controlRef.Set) == "function" then
+            if rec.type == "Input" then
+              if type(rawVal) == "string" or type(rawVal) == "number" then
+                pcall(rec.controlRef.Set, rec.controlRef, tostring(rawVal))
+                appliedCount += 1
+              else
+                skippedCount += 1
+              end
+            elseif rec.type == "Slider" then
+              local num = tonumber(rawVal)
+              if num and num == num and num ~= math.huge and num ~= -math.huge then
+                pcall(rec.controlRef.Set, rec.controlRef, num, false)
+                appliedCount += 1
+              else
+                skippedCount += 1
+              end
+            elseif rec.type == "Dropdown" then
+              if type(rawVal) == "table" or type(rawVal) == "string" then
+                local normArr = normalizeDropdownValue(rawVal, rec.multi)
+                rec.controlRef._configApplied = true
+                pcall(rec.controlRef.Set, rec.controlRef, normArr)
+                appliedCount += 1
+              else
+                skippedCount += 1
+              end
+            end
+          end
+        end
+      end
+
+      -- Phase 2a: Disable toggles set to false that are currently true
+      for _, rec in ipairs(self.registry) do
+        if rec.type == "Toggle" then
+          local rawVal = valuesMap[rec.key]
+          if rawVal ~= nil and rec.controlRef and type(rec.controlRef.Set) == "function" then
+            if type(rawVal) == "boolean" then
+              if rawVal == false then
+                if rec.controlRef.Value == true then
+                  pcall(rec.controlRef.Set, rec.controlRef, false)
+                  appliedCount += 1
+                else
+                  matchedCount += 1
+                end
+              end
+            else
+              skippedCount += 1
+            end
+          end
+        end
+      end
+
+      -- Phase 2b: Enable toggles set to true that are currently false
+      for _, rec in ipairs(self.registry) do
+        if rec.type == "Toggle" then
+          local rawVal = valuesMap[rec.key]
+          if rawVal == true and rec.controlRef and type(rec.controlRef.Set) == "function" then
+            if rec.controlRef.Value ~= true then
+              pcall(rec.controlRef.Set, rec.controlRef, true)
+              appliedCount += 1
+            else
+              matchedCount += 1
+            end
+          end
+        end
+      end
+    end)
+
+    self.isLoadingConfig = false
+
+    if not okRun then
+      return false, "Failed while applying config: " .. tostring(runErr), nil
+    end
+
+    return true, nil, {
+      applied = appliedCount,
+      matched = matchedCount,
+      synced = appliedCount + matchedCount,
+      skipped = skippedCount
+    }
+  end
+
+  function ManagerProto:saveConfig(profileName)
+    local fs = getFsApi()
+    if not fs.canFolder or not fs.canWrite then
+      return false, "Executor does not support file saving."
+    end
+    local cleanName, nameErr = sanitizeProfileName(profileName)
+    if not cleanName then
+      return false, nameErr
+    end
+    local okDir, dirErr = ensureGameFolder(fs, self.gameDir)
+    if not okDir then
+      return false, dirErr
+    end
+
+    local snapshot = self:buildSnapshot()
+    local encoded, encErr = safeJsonEncode(snapshot)
+    if not encoded then
+      return false, encErr
+    end
+
+    local filePath = self:getProfilePath(cleanName)
+    local okWrite, writeErr = pcall(fs.writefile, filePath, encoded)
+    if not okWrite then
+      return false, "Failed to write config file: " .. tostring(writeErr)
+    end
+
+    self.loadedProfile = cleanName
+    self:refreshConfigUI(cleanName)
+    return true, "Saved profile '" .. cleanName .. "' (" .. tostring(#self.registry) .. " settings)."
+  end
+
+  function ManagerProto:loadConfig(profileName)
+    local fs = getFsApi()
+    if not fs.canRead then
+      return false, "Executor does not support file reading."
+    end
+    local cleanName, nameErr = sanitizeProfileName(profileName)
+    if not cleanName then
+      return false, nameErr
+    end
+
+    local filePath = self:getProfilePath(cleanName)
+    local okExists, exists = pcall(fs.isfile, filePath)
+    if not okExists or exists ~= true then
+      return false, "Profile '" .. cleanName .. "' was not found."
+    end
+
+    local okRead, raw = pcall(fs.readfile, filePath)
+    if not okRead or type(raw) ~= "string" then
+      return false, "Failed to read profile '" .. cleanName .. "'."
+    end
+
+    local decoded, decErr = safeJsonDecode(raw)
+    if not decoded then
+      return false, "Profile '" .. cleanName .. "' error: " .. tostring(decErr)
+    end
+
+    local okApply, applyErr, stats = self:applyValues(decoded.values)
+    if not okApply then
+      return false, applyErr
+    end
+
+    self.loadedProfile = cleanName
+    self:updateStatusDisplay()
+    local synced = stats and stats.synced or 0
+    local updated = stats and stats.applied or 0
+    return true, "Loaded profile '" .. cleanName .. "' (" .. tostring(updated) .. " updated, " .. tostring(synced) .. " synced)."
+  end
+
+  function ManagerProto:deleteConfig(profileName)
+    local fs = getFsApi()
+    if not fs.canDelete or not fs.canRead then
+      return false, "Executor does not support deleting files."
+    end
+    local cleanName, nameErr = sanitizeProfileName(profileName)
+    if not cleanName then
+      return false, nameErr
+    end
+
+    local filePath = self:getProfilePath(cleanName)
+    local okExists, exists = pcall(fs.isfile, filePath)
+    if not okExists or exists ~= true then
+      return false, "Profile '" .. cleanName .. "' does not exist."
+    end
+
+    local okDel, delErr = pcall(fs.delfile, filePath)
+    if not okDel then
+      return false, "Failed to delete profile: " .. tostring(delErr)
+    end
+
+    local autoInfo = self:getAutoloadInfo()
+    local clearedAutoload = false
+    if autoInfo.enabled and string.lower(autoInfo.profile) == string.lower(cleanName) then
+      self:clearAutoloadConfig()
+      clearedAutoload = true
+    end
+
+    if self.loadedProfile and string.lower(self.loadedProfile) == string.lower(cleanName) then
+      self.loadedProfile = "None"
+    end
+    if self.selectedDropdownProfile and string.lower(self.selectedDropdownProfile) == string.lower(cleanName) then
+      self.selectedDropdownProfile = nil
+    end
+
+    self:refreshConfigUI(nil)
+    if clearedAutoload then
+      return true, "Deleted profile '" .. cleanName .. "' and cleared Auto-Load."
+    end
+    return true, "Deleted profile '" .. cleanName .. "'."
+  end
+
+  function ManagerProto:setAutoloadConfig(profileName)
+    local fs = getFsApi()
+    if not fs.canFolder or not fs.canWrite or not fs.canRead then
+      return false, "Executor does not support Auto-Load file storage."
+    end
+    local cleanName, nameErr = sanitizeProfileName(profileName)
+    if not cleanName then
+      return false, nameErr
+    end
+
+    local profilePath = self:getProfilePath(cleanName)
+    local okExists, exists = pcall(fs.isfile, profilePath)
+    if not okExists or exists ~= true then
+      return false, "Profile '" .. cleanName .. "' must be saved before setting Auto-Load."
+    end
+
+    local okDir, dirErr = ensureGameFolder(fs, self.gameDir)
+    if not okDir then
+      return false, dirErr
+    end
+
+    local encoded, encErr = safeJsonEncode({
+      enabled = true,
+      profile = cleanName
+    })
+    if not encoded then
+      return false, encErr
+    end
+
+    local okWrite, writeErr = pcall(fs.writefile, self:getAutoloadPath(), encoded)
+    if not okWrite then
+      return false, "Failed to save Auto-Load settings: " .. tostring(writeErr)
+    end
+
+    self:updateStatusDisplay()
+    return true, "Auto-Load enabled for profile '" .. cleanName .. "'."
+  end
+
+  function ManagerProto:clearAutoloadConfig()
+    local fs = getFsApi()
+    if not fs.canWrite and not fs.canDelete then
+      return false, "Executor does not support file storage."
+    end
+
+    local autoPath = self:getAutoloadPath()
+    if fs.canFolder and fs.canWrite then
+      local okDir = ensureGameFolder(fs, self.gameDir)
+      if okDir then
+        local encoded = safeJsonEncode({
+          enabled = false,
+          profile = ""
+        })
+        if encoded then
+          local okWrite, writeErr = pcall(fs.writefile, autoPath, encoded)
+          if okWrite then
+            self:updateStatusDisplay()
+            return true, "Auto-Load disabled."
+          elseif fs.canDelete then
+            pcall(fs.delfile, autoPath)
+            self:updateStatusDisplay()
+            return true, "Auto-Load disabled."
+          else
+            return false, "Failed to clear Auto-Load: " .. tostring(writeErr)
+          end
+        end
+      end
+    end
+
+    if fs.canDelete and fs.canRead then
+      local okExists, exists = pcall(fs.isfile, autoPath)
+      if okExists and exists == true then
+        pcall(fs.delfile, autoPath)
+      end
+    end
+
+    self:updateStatusDisplay()
+    return true, "Auto-Load disabled."
+  end
+
+  function ManagerProto:loadAutoloadConfig(isAutoTrigger)
+    if self.destroyed then
+      return false, "Window has been closed."
+    end
+    if isAutoTrigger and self.autoloadAttempted then
+      return false, "Auto-Load already executed."
+    end
+    self.autoloadAttempted = true
+
+    local autoInfo = self:getAutoloadInfo()
+    if not autoInfo.enabled or autoInfo.profile == "" then
+      return false, "No Auto-Load profile configured."
+    end
+
+    local ok, msg = self:loadConfig(autoInfo.profile)
+    if ok then
+      if isAutoTrigger then
+        self:notify("Config Manager", "Auto-Loaded", msg, 3.5)
+      end
+      if self.uiRefs.savedDropdown then
+        self:refreshConfigUI(autoInfo.profile)
+      end
+    elseif not isAutoTrigger then
+      self:notify("Config Manager", "Auto-Load Failed", msg, 4)
+    end
+    return ok, msg
+  end
+
+  function ManagerProto:resetConfigDefaults()
+    if self.destroyed then
+      return false, "Window has been closed."
+    end
+    if self.isLoadingConfig then
+      return false, "A config operation is already in progress."
+    end
+
+    self.isLoadingConfig = true
+    local resetCount = 0
+
+    local okRun, runErr = pcall(function()
+      -- Step 1: Turn off active toggles whose default is false first so automation loops stop cleanly
+      for _, rec in ipairs(self.registry) do
+        if rec.type == "Toggle" and rec.defaultValue == false and rec.controlRef and type(rec.controlRef.Set) == "function" then
+          if rec.controlRef.Value == true then
+            pcall(rec.controlRef.Set, rec.controlRef, false)
+            resetCount += 1
+          end
+        end
+      end
+
+      -- Step 2: Restore all non-toggle defaults (Input, Slider, Dropdown)
+      for _, rec in ipairs(self.registry) do
+        if rec.type ~= "Toggle" and rec.controlRef and type(rec.controlRef.Set) == "function" then
+          if rec.type == "Slider" then
+            pcall(rec.controlRef.Set, rec.controlRef, rec.defaultValue, false)
+            resetCount += 1
+          elseif rec.type == "Input" then
+            pcall(rec.controlRef.Set, rec.controlRef, tostring(rec.defaultValue == nil and "" or rec.defaultValue))
+            resetCount += 1
+          elseif rec.type == "Dropdown" then
+            rec.controlRef._configApplied = false
+            pcall(rec.controlRef.Set, rec.controlRef, deepCopy(rec.defaultValue))
+            resetCount += 1
+          end
+        end
+      end
+
+      -- Step 3: Turn on toggles whose default is true if currently false
+      for _, rec in ipairs(self.registry) do
+        if rec.type == "Toggle" and rec.defaultValue == true and rec.controlRef and type(rec.controlRef.Set) == "function" then
+          if rec.controlRef.Value ~= true then
+            pcall(rec.controlRef.Set, rec.controlRef, true)
+            resetCount += 1
+          end
+        end
+      end
+    end)
+
+    self.isLoadingConfig = false
+
+    if not okRun then
+      return false, "Failed while resetting defaults: " .. tostring(runErr)
+    end
+
+    self.loadedProfile = "Defaults"
+    self:updateStatusDisplay()
+    return true, "Restored " .. tostring(resetCount) .. " setting(s) to default values."
+  end
+
+  function ManagerProto:exportConfigJson()
+    local snapshot = self:buildSnapshot()
+    return safeJsonEncode(snapshot)
+  end
+
+  function ManagerProto:importConfigJson(jsonText)
+    local decoded, decErr = safeJsonDecode(jsonText)
+    if not decoded then
+      return false, decErr
+    end
+    local okApply, applyErr, stats = self:applyValues(decoded.values)
+    if not okApply then
+      return false, applyErr
+    end
+    self.loadedProfile = "Imported JSON"
+    self:updateStatusDisplay()
+    local updated = stats and stats.applied or 0
+    local synced = stats and stats.synced or 0
+    return true, "Imported JSON config (" .. tostring(updated) .. " updated, " .. tostring(synced) .. " synced)."
+  end
+
+  function ManagerProto:getRegistry()
+    local out = {}
+    for _, rec in ipairs(self.registry) do
+      table.insert(out, {
+        key = rec.key,
+        type = rec.type,
+        controlRef = rec.controlRef,
+        defaultValue = deepCopy(rec.defaultValue),
+        multi = rec.multi,
+        order = rec.order
+      })
+    end
+    return out
+  end
+
+  function ManagerProto:formatStatusText()
+    local fs = getFsApi()
+    local autoInfo = self:getAutoloadInfo()
+    local profiles = self:listConfigs()
+    local autoLabel = (autoInfo.enabled and autoInfo.profile ~= "")
+      and ("Enabled (" .. autoInfo.profile .. ")")
+      or "Disabled"
+    local fsLabel = fs.supported
+      and "Ready (Executor file storage supported)"
+      or "Unsupported (File API unavailable; Reset & JSON Import remain usable)"
+
+    return table.concat({
+      "Game Folder: " .. tostring(self.gameFolder),
+      "Loaded Profile: " .. tostring(self.loadedProfile or "None"),
+      "Auto-Load: " .. autoLabel,
+      "Saved Profiles: " .. tostring(#profiles) .. " | Tracked Controls: " .. tostring(#self.registry),
+      "Filesystem: " .. fsLabel
+    }, "\n")
+  end
+
+  function ManagerProto:updateStatusDisplay()
+    if self.destroyed then
+      return
+    end
+    local para = self.uiRefs.statusParagraph
+    if para and type(para.Set) == "function" then
+      pcall(para.Set, para, {
+        Title = "Config Status",
+        Content = self:formatStatusText()
+      })
+    end
+  end
+
+  function ManagerProto:refreshConfigUI(preferredSelection)
+    if self.destroyed then
+      return {}
+    end
+    local profiles = self:listConfigs()
+    local target = preferredSelection or self.selectedDropdownProfile
+    local selectedArr = {}
+    if type(target) == "string" and target ~= "" and table.find(profiles, target) then
+      selectedArr = { target }
+      self.selectedDropdownProfile = target
+    else
+      self.selectedDropdownProfile = nil
+    end
+
+    local dd = self.uiRefs.savedDropdown
+    if dd and type(dd.Refresh) == "function" then
+      pcall(dd.Refresh, dd, profiles, selectedArr)
+    end
+    self:updateStatusDisplay()
+    return profiles
+  end
+
+  function ManagerProto:mountConfigTab()
+    if self.destroyed or self.configTabMounted then
+      return
+    end
+    if type(self.isGuiAlive) == "function" and not self.isGuiAlive() then
+      return
+    end
+    if type(self.getTabCount) == "function" and self.getTabCount() <= 0 then
+      return
+    end
+
+    self.configTabMounted = true
+
+    local configTab = self.createTabFn({
+      Name = "Config",
+      Icon = "save",
+      IgnoreConfig = true,
+      IsConfigTab = true
+    })
+
+    local profilesSection = configTab:AddSection("Config Profiles", true)
+    local initialProfiles = self:listConfigs()
+    local autoInfo = self:getAutoloadInfo()
+    local initialSelection = {}
+    if autoInfo.enabled and table.find(initialProfiles, autoInfo.profile) then
+      initialSelection = { autoInfo.profile }
+      self.selectedDropdownProfile = autoInfo.profile
+    end
+
+    self.uiRefs.statusParagraph = profilesSection:AddParagraph({
+      Title = "Config Status",
+      Content = self:formatStatusText()
+    })
+
+    self.uiRefs.nameInput = profilesSection:AddInput({
+      Title = "Config Name",
+      Content = "Profile name used when saving a new configuration.",
+      Default = self.configNameInput,
+      PlaceholderText = "default",
+      ClearTextOnFocus = false,
+      IgnoreConfig = true,
+      Callback = function(val)
+        self.configNameInput = tostring(val or "")
+      end
+    })
+
+    self.uiRefs.savedDropdown = profilesSection:AddDropdown({
+      Title = "Saved Configs",
+      Content = "Select a saved profile to load, overwrite, delete, or set as Auto-Load.",
+      Multi = false,
+      Options = initialProfiles,
+      Default = initialSelection,
+      IgnoreConfig = true,
+      Callback = function(val)
+        if type(val) == "table" and type(val[1]) == "string" and val[1] ~= "" then
+          self.selectedDropdownProfile = val[1]
+        elseif type(val) == "string" and val ~= "" then
+          self.selectedDropdownProfile = val
+        else
+          self.selectedDropdownProfile = nil
+        end
+      end
+    })
+
+    profilesSection:AddButton({
+      Title = "Save Config",
+      Content = "Saves all current settings under the Config Name above.",
+      Icon = GetIcon("save"),
+      Callback = function()
+        local rawName = (self.uiRefs.nameInput and type(self.uiRefs.nameInput.GetRawText) == "function")
+          and self.uiRefs.nameInput:GetRawText()
+          or self.configNameInput
+        self.configNameInput = tostring(rawName or "")
+        local ok, msg = self:saveConfig(self.configNameInput)
+        self:notify("Config Manager", ok and "Saved" or "Save Failed", msg, 3.5)
+      end
+    })
+
+    profilesSection:AddButton({
+      Title = "Load Selected Config",
+      Content = "Loads the selected profile using safe two-phase apply order.",
+      Icon = GetIcon("download"),
+      Callback = function()
+        if not self.selectedDropdownProfile or self.selectedDropdownProfile == "" then
+          self:notify("Config Manager", "No Profile Selected", "Select a profile in Saved Configs first.", 3)
+          return
+        end
+        local ok, msg = self:loadConfig(self.selectedDropdownProfile)
+        self:notify("Config Manager", ok and "Loaded" or "Load Failed", msg, 3.5)
+      end
+    })
+
+    profilesSection:AddButton({
+      Title = "Overwrite Selected Config",
+      Content = "Overwrites the selected profile directly with your current settings.",
+      Icon = GetIcon("file-cog"),
+      Callback = function()
+        if not self.selectedDropdownProfile or self.selectedDropdownProfile == "" then
+          self:notify("Config Manager", "No Profile Selected", "Select a profile in Saved Configs to overwrite.", 3)
+          return
+        end
+        local ok, msg = self:saveConfig(self.selectedDropdownProfile)
+        self:notify("Config Manager", ok and "Overwritten" or "Overwrite Failed", msg, 3.5)
+      end
+    })
+
+    profilesSection:AddButton({
+      Title = "Delete Selected Config",
+      Content = "Deletes the selected profile file and clears Auto-Load if linked.",
+      Icon = GetIcon("trash"),
+      Callback = function()
+        if not self.selectedDropdownProfile or self.selectedDropdownProfile == "" then
+          self:notify("Config Manager", "No Profile Selected", "Select a profile in Saved Configs to delete.", 3)
+          return
+        end
+        local ok, msg = self:deleteConfig(self.selectedDropdownProfile)
+        self:notify("Config Manager", ok and "Deleted" or "Delete Failed", msg, 3.5)
+      end
+    })
+
+    profilesSection:AddButton({
+      Title = "Refresh Config List",
+      Content = "Rescans this game's config folder and updates the profile list.",
+      Icon = GetIcon("refresh-cw"),
+      Callback = function()
+        local fs = getFsApi()
+        local list = self:refreshConfigUI(self.selectedDropdownProfile)
+        if not fs.supported then
+          self:notify("Config Manager", "Filesystem Unavailable", "This executor does not support saving or listing config files.", 4)
+        else
+          self:notify("Config Manager", "Refreshed", "Found " .. tostring(#list) .. " saved profile(s).", 2.5)
+        end
+      end
+    })
+
+    local backupSection = configTab:AddSection("Auto-Load & Backup", true)
+
+    backupSection:AddButton({
+      Title = "Set Selected as Auto-Load",
+      Content = "Automatically loads the selected profile every time this script starts.",
+      Icon = GetIcon("check"),
+      Callback = function()
+        if not self.selectedDropdownProfile or self.selectedDropdownProfile == "" then
+          self:notify("Config Manager", "No Profile Selected", "Select a saved profile in Saved Configs first.", 3)
+          return
+        end
+        local ok, msg = self:setAutoloadConfig(self.selectedDropdownProfile)
+        self:notify("Config Manager", ok and "Auto-Load Set" or "Auto-Load Failed", msg, 3.5)
+      end
+    })
+
+    backupSection:AddButton({
+      Title = "Clear Auto-Load",
+      Content = "Disables automatic config loading for this game.",
+      Icon = GetIcon("sliders"),
+      Callback = function()
+        local ok, msg = self:clearAutoloadConfig()
+        self:notify("Config Manager", ok and "Auto-Load Cleared" or "Action Failed", msg, 3)
+      end
+    })
+
+    backupSection:AddButton({
+      Title = "Reset All to Defaults",
+      Content = "Restores every registered setting back to its initial default value.",
+      Icon = GetIcon("rotate-ccw"),
+      Callback = function()
+        local ok, msg = self:resetConfigDefaults()
+        self:notify("Config Manager", ok and "Defaults Restored" or "Reset Failed", msg, 3.5)
+      end
+    })
+
+    backupSection:AddButton({
+      Title = "Copy Config JSON",
+      Content = "Copies the current configuration JSON to your clipboard for backup or sharing.",
+      Icon = GetIcon("copy"),
+      Callback = function()
+        local fs = getFsApi()
+        if not fs.canClipboard then
+          self:notify("Config Manager", "Clipboard Unavailable", "Your executor does not support setclipboard.", 3.5)
+          return
+        end
+        local jsonStr, encErr = self:exportConfigJson()
+        if not jsonStr then
+          self:notify("Config Manager", "Export Failed", tostring(encErr), 3.5)
+          return
+        end
+        local okClip, clipErr = pcall(fs.setclipboard, jsonStr)
+        if okClip then
+          self:notify("Config Manager", "Copied JSON", "Current config JSON copied to clipboard (" .. tostring(#self.registry) .. " settings).", 3)
+        else
+          self:notify("Config Manager", "Clipboard Error", tostring(clipErr), 3.5)
+        end
+      end
+    })
+
+    self.uiRefs.importInput = backupSection:AddInput({
+      Title = "Import Config JSON",
+      Content = "Paste a configuration JSON string here to import.",
+      Default = "",
+      PlaceholderText = "Paste JSON...",
+      ClearTextOnFocus = false,
+      IgnoreConfig = true,
+      Callback = function(val)
+        self.importJsonInput = tostring(val or "")
+      end
+    })
+
+    backupSection:AddButton({
+      Title = "Import & Apply JSON",
+      Content = "Validates and applies the JSON configuration pasted above.",
+      Icon = GetIcon("upload"),
+      Callback = function()
+        local rawJson = (self.uiRefs.importInput and type(self.uiRefs.importInput.GetRawText) == "function")
+          and self.uiRefs.importInput:GetRawText()
+          or self.importJsonInput
+        self.importJsonInput = tostring(rawJson or "")
+        local ok, msg = self:importConfigJson(self.importJsonInput)
+        self:notify("Config Manager", ok and "Imported" or "Import Failed", msg, 4)
+      end
+    })
+
+    if type(self.syncTabOrdersFn) == "function" then
+      self.syncTabOrdersFn()
+    end
+  end
+
+  function ManagerProto:startDeferredLifecycle()
+    task.spawn(function()
+      local spawnClock = os.clock()
+      local firstTabClock = nil
+
+      -- Wait for game to create at least one tab so Config tab is never tabOrder == 0
+      while not self.destroyed and self.isGuiAlive() do
+        if self.getTabCount() > 0 then
+          firstTabClock = os.clock()
+          break
+        end
+        if (os.clock() - spawnClock) > 15 then
+          return
+        end
+        task.wait(0.05)
+      end
+
+      if self.destroyed or not self.isGuiAlive() or not firstTabClock then
+        return
+      end
+
+      -- Wait for game UI construction to settle before mounting Config tab
+      while not self.destroyed and self.isGuiAlive() do
+        local now = os.clock()
+        local idleFor = now - self.lastActivityClock
+        local elapsed = now - firstTabClock
+        if self.hasCreditsTab then
+          if idleFor >= 0.25 or elapsed >= 4.0 then
+            break
+          end
+        else
+          if idleFor >= 0.70 or elapsed >= 4.0 then
+            break
+          end
+        end
+        task.wait(0.05)
+      end
+
+      if self.destroyed or not self.isGuiAlive() then
+        return
+      end
+
+      if self.autoConfigTab and not self.configTabMounted then
+        pcall(self.mountConfigTab, self)
+      end
+
+      -- Wait for UI initialization (including Credits HttpGet & Runtime.UIReady = true) before Auto-Load
+      local postMountClock = os.clock()
+      while not self.destroyed and self.isGuiAlive() and not self.autoloadAttempted do
+        local now = os.clock()
+        local idleFor = now - self.lastActivityClock
+        local totalElapsed = now - firstTabClock
+        local postWait = now - postMountClock
+        if self.hasCreditsTab then
+          if idleFor >= 0.30 or postWait >= 1.2 then
+            break
+          end
+        else
+          if idleFor >= 0.95 or totalElapsed >= 4.0 then
+            break
+          end
+        end
+        task.wait(0.05)
+      end
+
+      if self.destroyed or not self.isGuiAlive() or self.autoloadAttempted then
+        return
+      end
+
+      pcall(self.loadAutoloadConfig, self, true)
+    end)
+  end
+
+  function ManagerProto:destroy()
+    self.destroyed = true
+    table.clear(self.registry)
+    table.clear(self.registryByKey)
+    table.clear(self.keyCounts)
+    table.clear(self.uiRefs)
+  end
+
+  function ConfigManagerModule.new(opts)
+    local customFolder = opts and opts.configFolder
+    local gameFolder = sanitizeFolderName(customFolder) or tostring(game.PlaceId)
+
+    local self = setmetatable({
+      windowTitle = tostring((opts and opts.windowTitle) or "Dyntic Hub"),
+      gameFolder = gameFolder,
+      gameDir = CONFIG_SUB_FOLDER .. "/" .. gameFolder,
+      autoConfigTab = (opts == nil) or (opts.autoConfigTab ~= false),
+      isGuiAlive = opts.isGuiAlive,
+      getTabCount = opts.getTabCount,
+      createTabFn = opts.createTabFn,
+      notifyFn = opts.notifyFn,
+      syncTabOrdersFn = opts.syncTabOrdersFn,
+      registry = {},
+      registryByKey = {},
+      keyCounts = {},
+      uiRefs = {},
+      loadedProfile = "None",
+      selectedDropdownProfile = nil,
+      configNameInput = "default",
+      importJsonInput = "",
+      isLoadingConfig = false,
+      configTabMounted = false,
+      autoloadAttempted = false,
+      hasCreditsTab = false,
+      lastActivityClock = os.clock(),
+      destroyed = false
+    }, ManagerProto)
+
+    return self
+  end
+end
+
 function Dyntic_Library:CreateWindow(Config)
+  Config = type(Config) == "table" and Config or {}
   local Title = Config[1] or Config.Title or ""
   local Description = Config[2] or Config.Description or ""
   local TabWidth = Config[3] or Config["Tab Width"] or 120
@@ -1954,6 +3138,7 @@ function Dyntic_Library:CreateWindow(Config)
 
   local Funcs = {}
   local Tabs = {}
+  local cfgMgr = nil
 
   local TargetParent = GetSafeGuiParent()
   if TargetParent:FindFirstChild("Dyntic_UI") then
@@ -2355,7 +3540,8 @@ function Dyntic_Library:CreateWindow(Config)
       end
       local chooseH = math.min(14, math.max(10, math.floor(TabHeight * 0.42)))
       local chooseOffsetY = math.floor((TabHeight - chooseH) / 2)
-      local targetPos = UDim2.new(0, 2, 0, chooseOffsetY + (TabHeight + 3) * targetOrder)
+      local targetVisualIndex = (target.visualIndex ~= nil) and target.visualIndex or targetOrder
+      local targetPos = UDim2.new(0, 2, 0, chooseOffsetY + (TabHeight + 3) * targetVisualIndex)
       local targetSize = UDim2.new(0, 3, 0, chooseH)
 
       if instant then
@@ -2425,10 +3611,67 @@ function Dyntic_Library:CreateWindow(Config)
         end)
         activeChooseTween = nil
       end
-      activeChooseFrame.Position = UDim2.new(0, 2, 0, chooseOffsetY + (TabHeight + 3) * activeTabOrder)
+      local activeEntry = tabEntries[activeTabOrder]
+      local activeVisualIndex = (activeEntry and activeEntry.visualIndex ~= nil) and activeEntry.visualIndex or activeTabOrder
+      activeChooseFrame.Position = UDim2.new(0, 2, 0, chooseOffsetY + (TabHeight + 3) * activeVisualIndex)
       activeChooseFrame.Size = UDim2.new(0, 3, 0, chooseH)
     end
 
+    UpdateSize()
+  end
+
+  local function syncTabLayoutOrders()
+    local ordered = {}
+    for _, entry in pairs(tabEntries) do
+      if entry and entry.tab and entry.tab.Parent then
+        table.insert(ordered, entry)
+      end
+    end
+    table.sort(ordered, function(a, b)
+      return (a.order or 0) < (b.order or 0)
+    end)
+
+    local regularTabs, configTabs, creditsTabs = {}, {}, {}
+    for _, entry in ipairs(ordered) do
+      if entry.order == 0 then
+        table.insert(regularTabs, 1, entry)
+      elseif entry.isConfigTab then
+        table.insert(configTabs, entry)
+      elseif entry.isCreditsTab then
+        table.insert(creditsTabs, entry)
+      else
+        table.insert(regularTabs, entry)
+      end
+    end
+
+    local visualIdx = 0
+    local function assignGroup(group)
+      for _, entry in ipairs(group) do
+        entry.visualIndex = visualIdx
+        if entry.tab and entry.tab.Parent then
+          entry.tab.LayoutOrder = visualIdx
+        end
+        if entry.page and entry.page.Parent then
+          entry.page.LayoutOrder = visualIdx
+        end
+        visualIdx += 1
+      end
+    end
+
+    assignGroup(regularTabs)
+    assignGroup(configTabs)
+    assignGroup(creditsTabs)
+
+    if activeChooseFrame then
+      local activeEntry = tabEntries[activeTabOrder]
+      local activeVisualIndex = (activeEntry and activeEntry.visualIndex ~= nil) and activeEntry.visualIndex or activeTabOrder
+      local chooseH = math.min(14, math.max(10, math.floor(TabHeight * 0.42)))
+      local chooseOffsetY = math.floor((TabHeight - chooseH) / 2)
+      activeChooseFrame.Position = UDim2.new(0, 2, 0, chooseOffsetY + (TabHeight + 3) * activeVisualIndex)
+      activeChooseFrame.Size = UDim2.new(0, 3, 0, chooseH)
+    end
+
+    RecalcTabHeight()
     UpdateSize()
   end
 
@@ -2469,7 +3712,10 @@ function Dyntic_Library:CreateWindow(Config)
     local lastContentText = contentLabel.Text or ""
     local titleLiveFloor = 0
     local contentLiveFloor = 0
+    local titleLiveCap = nil
+    local contentLiveCap = nil
     local pendingRefresh = false
+    local checkLiveTextBounds = nil
 
     local itemRecord = {
       frame = itemFrame,
@@ -2493,6 +3739,8 @@ function Dyntic_Library:CreateWindow(Config)
         if lastValidWidth > 10 and math.abs(w - lastValidWidth) > 1.5 then
           titleLiveFloor = 0
           contentLiveFloor = 0
+          titleLiveCap = nil
+          contentLiveCap = nil
         end
         lastValidWidth = w
       end
@@ -2532,11 +3780,13 @@ function Dyntic_Library:CreateWindow(Config)
       if curTitle ~= lastTitleText then
         lastTitleText = curTitle
         titleLiveFloor = 0
+        titleLiveCap = nil
         itemRecord.dirty = true
       end
       if curContent ~= lastContentText then
         lastContentText = curContent
         contentLiveFloor = 0
+        contentLiveCap = nil
         itemRecord.dirty = true
       end
     end
@@ -2554,6 +3804,8 @@ function Dyntic_Library:CreateWindow(Config)
       wrappedOpts.extraHeight = opts.extraHeightFn and opts.extraHeightFn() or 0
       wrappedOpts.titleMinExtraY = titleLiveFloor
       wrappedOpts.contentMinExtraY = contentLiveFloor
+      wrappedOpts.titleMaxLiveY = titleLiveCap
+      wrappedOpts.contentMaxLiveY = contentLiveCap
 
       local readyScale = getReadyScale()
       local canLive = (readyScale ~= nil) and isItemVisibleForMeasure()
@@ -2590,6 +3842,14 @@ function Dyntic_Library:CreateWindow(Config)
         if changed and not suppressSectionNotify and opts.onResized then
           opts.onResized(false, false)
         end
+        if checkLiveTextBounds then
+          task.defer(function()
+            if itemFrame and itemFrame.Parent and isItemVisibleForMeasure() then
+              checkLiveTextBounds(titleLabel, true)
+              checkLiveTextBounds(contentLabel, false)
+            end
+          end)
+        end
         return changed
       end
 
@@ -2602,7 +3862,7 @@ function Dyntic_Library:CreateWindow(Config)
 
     itemRecord.refresh = apply
 
-    local function checkLiveTextBounds(label, isTitle)
+    checkLiveTextBounds = function(label, isTitle)
       local scale = getReadyScale()
       if not scale or not isItemVisibleForMeasure() then
         return
@@ -2621,15 +3881,35 @@ function Dyntic_Library:CreateWindow(Config)
       local pad = isTitle and TITLE_HEIGHT_SAFETY_PAD or TEXT_HEIGHT_SAFETY_PAD
       local needed = math.ceil(boundsY) + pad
       local currentH = label.Size.Y.Offset
+      local textSize = label.TextSize or (isTitle and 14 or 13)
+      local explicitLines = CountExplicitLines(txt)
+      local minValidH = ComputeAdjustedHeight(0, textSize, label.LineHeight or 1, explicitLines, pad)
+
       if (not label.TextFits) or (needed > currentH + 1) then
         if isTitle then
+          titleLiveCap = nil
           if needed > titleLiveFloor then
             titleLiveFloor = needed
             scheduleItemRefresh()
           end
         else
+          contentLiveCap = nil
           if needed > contentLiveFloor then
             contentLiveFloor = needed
+            scheduleItemRefresh()
+          end
+        end
+      elseif label.TextFits and needed >= minValidH and needed < (currentH - 2) then
+        if isTitle then
+          if titleLiveCap ~= needed then
+            titleLiveFloor = 0
+            titleLiveCap = needed
+            scheduleItemRefresh()
+          end
+        else
+          if contentLiveCap ~= needed then
+            contentLiveFloor = 0
+            contentLiveCap = needed
             scheduleItemRefresh()
           end
         end
@@ -2667,6 +3947,7 @@ function Dyntic_Library:CreateWindow(Config)
     titleLabel:GetPropertyChangedSignal("Text"):Connect(function()
       lastTitleText = titleLabel.Text or ""
       titleLiveFloor = 0
+      titleLiveCap = nil
       itemRecord.dirty = true
       if opts.sectionRecord then
         opts.sectionRecord.dirty = true
@@ -2677,6 +3958,7 @@ function Dyntic_Library:CreateWindow(Config)
     contentLabel:GetPropertyChangedSignal("Text"):Connect(function()
       lastContentText = contentLabel.Text or ""
       contentLiveFloor = 0
+      contentLiveCap = nil
       itemRecord.dirty = true
       if opts.sectionRecord then
         opts.sectionRecord.dirty = true
@@ -2971,6 +4253,9 @@ function Dyntic_Library:CreateWindow(Config)
   end
 
   local function cleanupWindowConnections()
+    if cfgMgr then
+      cfgMgr:destroy()
+    end
     stopWindowAnimTracking()
     stopPostOpenReflow()
     stopTabReflow()
@@ -3480,10 +4765,43 @@ function Dyntic_Library:CreateWindow(Config)
   -- /// Create Tab
 
   Tabs = {}
+  cfgMgr = ConfigManagerModule.new({
+    windowTitle = Title,
+    configFolder = Config.ConfigFolder,
+    autoConfigTab = Config.AutoConfigTab,
+    isGuiAlive = function()
+      return DynticUiGui ~= nil and DynticUiGui.Parent ~= nil
+    end,
+    getTabCount = function()
+      return CountTab
+    end,
+    createTabFn = function(tabConfig)
+      return Tabs:CreateTab(tabConfig)
+    end,
+    notifyFn = function(nTitle, nDesc, nContent, nDelay)
+      Dyntic_Library:SetNotification({
+        Title = nTitle,
+        Description = nDesc,
+        Content = nContent,
+        Time = 0.4,
+        Delay = nDelay or 3.5
+      })
+    end,
+    syncTabOrdersFn = syncTabLayoutOrders
+  })
+
   function Tabs:CreateTab(Config)
+    Config = type(Config) == "table" and Config or {}
     local _Name = Config[1] or Config.Name or ""
     local Icon = GetIcon(Config[2] or Config.Icon or "")
+    local tabIgnoreConfig = (Config.IgnoreConfig == true)
+    local isConfigTab = (Config.IsConfigTab == true)
+    local isCreditsTab = (not isConfigTab) and (string.lower(ConfigManagerModule.trim(_Name)) == "credits")
     local tabOrder = CountTab
+
+    if cfgMgr and not isConfigTab then
+      cfgMgr:noteActivity(isCreditsTab)
+    end
 
     local ScrolLayers = Custom:Create("ScrollingFrame", {
       ScrollBarImageColor3 = Theme.BorderHover,
@@ -3641,6 +4959,9 @@ function Dyntic_Library:CreateWindow(Config)
 
     local tabEntry = {
       order = tabOrder,
+      visualIndex = tabOrder,
+      isConfigTab = isConfigTab,
+      isCreditsTab = isCreditsTab,
       name = _Name,
       tab = Tab,
       page = ScrolLayers,
@@ -3694,9 +5015,15 @@ function Dyntic_Library:CreateWindow(Config)
    
     local Sections, CountSection = {}, 0
 
-    function Sections:AddSection(Title, OpenSection)
+    function Sections:AddSection(Title, OpenSection, SectionOpts)
       Title = Title or ""
+      local sectionTitle = Title
       OpenSection = OpenSection or false
+      local sectionIgnoreConfig = tabIgnoreConfig or (type(SectionOpts) == "table" and SectionOpts.IgnoreConfig == true)
+
+      if cfgMgr and not sectionIgnoreConfig then
+        cfgMgr:noteActivity(false)
+      end
   
       local Section = Custom:Create("Frame", {
         BackgroundColor3 = Color3.fromRGB(18, 18, 18),
@@ -4115,6 +5442,9 @@ function Dyntic_Library:CreateWindow(Config)
         end
 
         ItemCount += 1
+        if cfgMgr and not (tabIgnoreConfig or sectionIgnoreConfig) then
+          cfgMgr:noteActivity(false)
+        end
         return SettingFuncs
       end
 
@@ -4291,17 +5621,30 @@ function Dyntic_Library:CreateWindow(Config)
         ButtonButton.Activated:Connect(function()
           CircleClick(ButtonButton, Player:GetMouse().X, Player:GetMouse().Y)
 
-          Callback()
+          local ok, err = pcall(Callback)
+          if not ok then
+            warn("[Dyntic UI] Button callback error (" .. tostring(Title) .. "): " .. tostring(err))
+          end
         end)
+
+        if cfgMgr and not (tabIgnoreConfig or sectionIgnoreConfig) then
+          cfgMgr:noteActivity(false)
+        end
 
         ItemCount += 1
         return Funcs_Button
       end
 
       function Item:AddToggle(Config)
+        Config = type(Config) == "table" and Config or {}
         local Title = Config[1] or Config.Title or ""
         local Content = Config[2] or Config.Content or ""
-        local Default = Config[3] or Config.Default or false
+        local Default = false
+        if Config[3] ~= nil then
+          Default = (Config[3] == true)
+        elseif Config.Default ~= nil then
+          Default = (Config.Default == true)
+        end
         local Callback = Config[4] or Config.Callback or function() end
 
         local Funcs_Toggle = { Value = Default }
@@ -4423,29 +5766,54 @@ function Dyntic_Library:CreateWindow(Config)
 
         ToggleButton.Activated:Connect(function()
           CircleClick(ToggleButton, Player:GetMouse().X, Player:GetMouse().Y)
-          Funcs_Toggle.Value = not Funcs_Toggle.Value
-          Funcs_Toggle:Set(Funcs_Toggle.Value)
+          Funcs_Toggle:Set(not Funcs_Toggle.Value)
         end)
 
         function Funcs_Toggle:Set(Value)
-          Callback(Value)
-          ToggleAnimation(Value)
+          local boolVal = (Value == true)
+          Funcs_Toggle.Value = boolVal
+          ToggleAnimation(boolVal)
+          local ok, err = pcall(Callback, boolVal)
+          if not ok then
+            warn("[Dyntic UI] Toggle callback error (" .. tostring(Title) .. "): " .. tostring(err))
+          end
         end
         Funcs_Toggle:Set(Funcs_Toggle.Value)
+
+        if cfgMgr then
+          local ignoreThis = tabIgnoreConfig or sectionIgnoreConfig or (Config.IgnoreConfig == true)
+          if not ignoreThis then
+            cfgMgr:noteActivity(false)
+            cfgMgr:registerControl({
+              tabName = _Name,
+              sectionName = sectionTitle,
+              title = Title,
+              flag = Config.Flag,
+              controlType = "Toggle",
+              controlRef = Funcs_Toggle,
+              defaultValue = Default,
+              multi = false
+            })
+          end
+        end
 
         ItemCount += 1
         return Funcs_Toggle
       end
 
       function Item:AddSlider(Config)
+        Config = type(Config) == "table" and Config or {}
         local Title = Config[1] or Config.Title or ""
         local Content = Config[2] or Config.Content or ""
         local Increment = Config[3] or Config.Increment or 1
-        local Min = Config[4] or Config.Min or 0
-        local Max = Config[5] or Config.Max or 100
-        local Default = Config[6] or Config.Default or 50
+        local Min = (Config[4] ~= nil) and Config[4] or ((Config.Min ~= nil) and Config.Min or 0)
+        local Max = (Config[5] ~= nil) and Config[5] or ((Config.Max ~= nil) and Config.Max or 100)
+        local Default = (Config[6] ~= nil) and Config[6] or ((Config.Default ~= nil) and Config.Default or 50)
         local Callback = Config[7] or Config.Callback or function() end
 
+        if Max < Min then
+          Min, Max = Max, Min
+        end
         if not Increment or Increment <= 0 then
           Increment = 1
         end
@@ -4620,7 +5988,7 @@ function Dyntic_Library:CreateWindow(Config)
 
         function Funcs_Slider:Set(Value, Silent)
           local Numeric = tonumber(Value)
-          if not Numeric then
+          if not Numeric or Numeric ~= Numeric or Numeric == math.huge or Numeric == -math.huge then
             Numeric = Min
           end
           Numeric = math.clamp(Round(Numeric, Increment), Min, Max)
@@ -4637,7 +6005,10 @@ function Dyntic_Library:CreateWindow(Config)
           TweenService:Create(SliderCircle, AnimInfo, { Position = UDim2.new(Scale, 0, 0.5, 0) }):Play()
 
           if not Silent then
-            Callback(Funcs_Slider.Value)
+            local ok, err = pcall(Callback, Funcs_Slider.Value)
+            if not ok then
+              warn("[Dyntic UI] Slider callback error (" .. tostring(Title) .. "): " .. tostring(err))
+            end
           end
         end
 
@@ -4676,7 +6047,10 @@ function Dyntic_Library:CreateWindow(Config)
               TweenService:Create(SliderCircle, HoverInfo, { Size = UDim2.new(0, 12, 0, 12) }):Play()
               TweenService:Create(TrackStroke, HoverInfo, { Color = Theme.SliderTrackStroke, Transparency = 0.2 }):Play()
               TweenService:Create(InputStroke, HoverInfo, { Color = Theme.BorderInput, Transparency = 0.15 }):Play()
-              Callback(Funcs_Slider.Value)
+              local ok, err = pcall(Callback, Funcs_Slider.Value)
+              if not ok then
+                warn("[Dyntic UI] Slider callback error (" .. tostring(Title) .. "): " .. tostring(err))
+              end
             end
           end
         end))
@@ -4722,14 +6096,33 @@ function Dyntic_Library:CreateWindow(Config)
 
         Funcs_Slider:Set(tonumber(Default))
 
+        if cfgMgr then
+          local ignoreThis = tabIgnoreConfig or sectionIgnoreConfig or (Config.IgnoreConfig == true)
+          if not ignoreThis then
+            cfgMgr:noteActivity(false)
+            cfgMgr:registerControl({
+              tabName = _Name,
+              sectionName = sectionTitle,
+              title = Title,
+              flag = Config.Flag,
+              controlType = "Slider",
+              controlRef = Funcs_Slider,
+              defaultValue = Funcs_Slider.Value,
+              multi = false
+            })
+          end
+        end
+
         ItemCount += 1
         return Funcs_Slider
       end
 
       function Item:AddInput(Config)
+        Config = type(Config) == "table" and Config or {}
         local Title = Config[1] or Config.Title or ""
         local Content = Config[2] or Config.Content or ""
-        local Default = Config[3] or Config.Default or ""
+        local rawDefault = (Config[3] ~= nil) and Config[3] or Config.Default
+        local Default = tostring(rawDefault == nil and "" or rawDefault)
         local Callback = Config[4] or Config.Callback or function() end
         local Funcs_Input = { Value = Default }
 
@@ -4799,11 +6192,17 @@ function Dyntic_Library:CreateWindow(Config)
 
         local inputPillStroke = Custom:ApplyPillStyle(InputFrame, 6)
 
+        local clearOnFocus = true
+        if Config.ClearTextOnFocus ~= nil then
+          clearOnFocus = (Config.ClearTextOnFocus == true)
+        end
+
         local InputTextBox = Custom:Create("TextBox", {
           CursorPosition = -1,
           Font = Fonts.Medium,
           PlaceholderColor3 = Theme.TextMuted,
-          PlaceholderText = "Enter value...",
+          PlaceholderText = Config.PlaceholderText or "Enter value...",
+          ClearTextOnFocus = clearOnFocus,
           Text = "",
           TextColor3 = Theme.TextPrimary,
           TextSize = 13,
@@ -4820,10 +6219,18 @@ function Dyntic_Library:CreateWindow(Config)
           TweenService:Create(inputPillStroke, TweenInfo.new(0.14), { Color = Theme.Accent, Transparency = 0 }):Play()
         end)
 
+        function Funcs_Input:GetRawText()
+          return InputTextBox.Text
+        end
+
         function Funcs_Input:Set(Value)
-          InputTextBox.Text = Value
-          Funcs_Input.Value = Value
-          Callback(Value)
+          local strVal = tostring(Value == nil and "" or Value)
+          InputTextBox.Text = strVal
+          Funcs_Input.Value = strVal
+          local ok, err = pcall(Callback, strVal)
+          if not ok then
+            warn("[Dyntic UI] Input callback error (" .. tostring(Title) .. "): " .. tostring(err))
+          end
         end
 
         InputTextBox.FocusLost:Connect(function()
@@ -4833,19 +6240,55 @@ function Dyntic_Library:CreateWindow(Config)
 
         Funcs_Input:Set(Default)
 
+        if cfgMgr then
+          local ignoreThis = tabIgnoreConfig or sectionIgnoreConfig or (Config.IgnoreConfig == true)
+          if not ignoreThis then
+            cfgMgr:noteActivity(false)
+            cfgMgr:registerControl({
+              tabName = _Name,
+              sectionName = sectionTitle,
+              title = Title,
+              flag = Config.Flag,
+              controlType = "Input",
+              controlRef = Funcs_Input,
+              defaultValue = Funcs_Input.Value,
+              multi = false
+            })
+          end
+        end
+
         ItemCount += 1
         return Funcs_Input
       end
 
       function Item:AddDropdown(Config)
+        Config = type(Config) == "table" and Config or {}
         local Title = Config[1] or Config.Title or ""
         local Content = Config[2] or Config.Content or ""
-        local Multi = Config[3] or Config.Multi or false
-        local Options = Config[4] or Config.Options or {}
-        local Default = Config[5] or Config.Default or {}
+        local Multi = false
+        if Config[3] ~= nil then
+          Multi = (Config[3] == true)
+        elseif Config.Multi ~= nil then
+          Multi = (Config.Multi == true)
+        end
+        local rawOptions = Config[4] or Config.Options or {}
+        local rawDefault = (Config[5] ~= nil) and Config[5] or Config.Default
         local Callback = Config[6] or Config.Callback or function() end
 
-        local Funcs_Dropdown = { Value = Default, Options = Options }
+        local initOptions = {}
+        if type(rawOptions) == "table" then
+          for _, opt in ipairs(rawOptions) do
+            if opt ~= nil then
+              local s = tostring(opt)
+              if s ~= "" and not table.find(initOptions, s) then
+                table.insert(initOptions, s)
+              end
+            end
+          end
+        end
+        local initValue = ConfigManagerModule.normalizeDropdownValue(rawDefault, Multi)
+
+        local Funcs_Dropdown = { Value = initValue, Options = initOptions, Multi = Multi, _configApplied = false }
 
         local Dropdown = Custom:Create("Frame", {
           LayoutOrder = ItemCount,
@@ -5116,6 +6559,7 @@ function Dyntic_Library:CreateWindow(Config)
         end)
 
         local DropCount = 0
+        local optionFrames = {}
 
         function Funcs_Dropdown:Clear()
           for _, DropFrame in pairs(ScrollSelect:GetChildren()) do
@@ -5123,6 +6567,7 @@ function Dyntic_Library:CreateWindow(Config)
               DropFrame:Destroy()
             end
           end
+          table.clear(optionFrames)
           SearchBar.Text = ""
           NoResultsLabel.Visible = false
           Funcs_Dropdown.Value = {}
@@ -5137,8 +6582,19 @@ function Dyntic_Library:CreateWindow(Config)
           UpdateCanvasSize()
         end
 
-        function Funcs_Dropdown:Set(Value)
-          Funcs_Dropdown.Value = Value or Funcs_Dropdown.Value
+        function Funcs_Dropdown:Set(Value, Silent)
+          local normalized = ConfigManagerModule.normalizeDropdownValue(Value, Multi)
+
+          for _, selItem in ipairs(normalized) do
+            if not optionFrames[selItem] or not optionFrames[selItem].Parent then
+              Funcs_Dropdown:AddOption(selItem)
+            end
+            if not table.find(Funcs_Dropdown.Options, selItem) then
+              table.insert(Funcs_Dropdown.Options, selItem)
+            end
+          end
+
+          Funcs_Dropdown.Value = normalized
 
           for _, Drop in pairs(ScrollSelect:GetChildren()) do
             if Drop:IsA("Frame") and Drop.Name == "Option" then
@@ -5163,11 +6619,25 @@ function Dyntic_Library:CreateWindow(Config)
           OptionSelecting.TextColor3 = hasValue and Theme.TextPrimary or Theme.TextMuted
           OptionSelecting.TextTransparency = 0
           UpdateDropdownLayout()
-          Callback(Funcs_Dropdown.Value)
+          if not Silent then
+            local ok, err = pcall(Callback, Funcs_Dropdown.Value)
+            if not ok then
+              warn("[Dyntic UI] Dropdown callback error (" .. tostring(Title) .. "): " .. tostring(err))
+            end
+          end
         end
 
         function Funcs_Dropdown:AddOption(OptionName)
-          OptionName = OptionName or "Option"
+          OptionName = tostring(OptionName == nil and "Option" or OptionName)
+          if OptionName == "" then
+            return
+          end
+          if optionFrames[OptionName] and optionFrames[OptionName].Parent then
+            if not table.find(Funcs_Dropdown.Options, OptionName) then
+              table.insert(Funcs_Dropdown.Options, OptionName)
+            end
+            return
+          end
 
           local Option = Custom:Create("Frame", {
             BackgroundColor3 = Theme.TabHoverBg,
@@ -5177,6 +6647,10 @@ function Dyntic_Library:CreateWindow(Config)
             Size = UDim2.new(1, 0, 0, 30),
             Name = "Option"
           }, ScrollSelect)
+          optionFrames[OptionName] = Option
+          if not table.find(Funcs_Dropdown.Options, OptionName) then
+            table.insert(Funcs_Dropdown.Options, OptionName)
+          end
 
           Custom:Create("UICorner", {
             CornerRadius = UDim.new(0, 5)
@@ -5283,18 +6757,22 @@ function Dyntic_Library:CreateWindow(Config)
           OptionButton.Activated:Connect(function()
             CircleClick(OptionButton, Player:GetMouse().X, Player:GetMouse().Y)
 
+            local nextVal = {}
+            for _, existing in ipairs(Funcs_Dropdown.Value) do
+              table.insert(nextVal, existing)
+            end
             if Multi then
-              local existingIndex = table.find(Funcs_Dropdown.Value, OptionName)
+              local existingIndex = table.find(nextVal, OptionName)
               if existingIndex then
-                table.remove(Funcs_Dropdown.Value, existingIndex)
+                table.remove(nextVal, existingIndex)
               else
-                table.insert(Funcs_Dropdown.Value, OptionName)
+                table.insert(nextVal, OptionName)
               end
             else
-              Funcs_Dropdown.Value = {OptionName}
+              nextVal = { OptionName }
             end
 
-            Funcs_Dropdown:Set(Funcs_Dropdown.Value)
+            Funcs_Dropdown:Set(nextVal)
           end)
         
           UpdateCanvasSize()
@@ -5303,20 +6781,66 @@ function Dyntic_Library:CreateWindow(Config)
         end
 
         function Funcs_Dropdown:Refresh(RefreshList, Selecting)
-          RefreshList = RefreshList or {}
-          Selecting = Selecting or {}
-          
+          local prevValue = ConfigManagerModule.deepCopy(Funcs_Dropdown.Value)
+          local hadConfigLoaded = (Funcs_Dropdown._configApplied == true)
+
+          local cleanList = {}
+          if type(RefreshList) == "table" then
+            for _, Drop in ipairs(RefreshList) do
+              if Drop ~= nil then
+                local s = tostring(Drop)
+                if s ~= "" and not table.find(cleanList, s) then
+                  table.insert(cleanList, s)
+                end
+              end
+            end
+          end
+
+          local targetSelection
+          if Selecting ~= nil then
+            targetSelection = ConfigManagerModule.normalizeDropdownValue(Selecting, Multi)
+          elseif hadConfigLoaded and type(prevValue) == "table" and #prevValue > 0 then
+            targetSelection = {}
+            for _, itemVal in ipairs(prevValue) do
+              if #cleanList == 0 or table.find(cleanList, itemVal) then
+                table.insert(targetSelection, itemVal)
+              end
+            end
+            if #targetSelection == 0 then
+              targetSelection = ConfigManagerModule.normalizeDropdownValue(prevValue, Multi)
+            end
+          else
+            targetSelection = {}
+          end
+
           Funcs_Dropdown:Clear()
-          
-          for _, Drop in ipairs(RefreshList) do
+
+          for _, Drop in ipairs(cleanList) do
             Funcs_Dropdown:AddOption(Drop)
           end
-      
-          Funcs_Dropdown.Options = RefreshList
-          Funcs_Dropdown:Set(Selecting)
+
+          Funcs_Dropdown.Options = cleanList
+          Funcs_Dropdown:Set(targetSelection)
         end
       
         Funcs_Dropdown:Refresh(Funcs_Dropdown.Options, Funcs_Dropdown.Value)
+
+        if cfgMgr then
+          local ignoreThis = tabIgnoreConfig or sectionIgnoreConfig or (Config.IgnoreConfig == true)
+          if not ignoreThis then
+            cfgMgr:noteActivity(false)
+            cfgMgr:registerControl({
+              tabName = _Name,
+              sectionName = sectionTitle,
+              title = Title,
+              flag = Config.Flag,
+              controlType = "Dropdown",
+              controlRef = Funcs_Dropdown,
+              defaultValue = ConfigManagerModule.deepCopy(Funcs_Dropdown.Value),
+              multi = Multi
+            })
+          end
+        end
       
         ItemCount += 1
         CountDropdown += 1
@@ -5329,7 +6853,7 @@ function Dyntic_Library:CreateWindow(Config)
     end
 
     CountTab += 1
-    RecalcTabHeight()
+    syncTabLayoutOrders()
     return Sections
   end
 
@@ -5340,6 +6864,44 @@ function Dyntic_Library:CreateWindow(Config)
           openWindow()
       end
   end
+
+  function Tabs:SaveConfig(profileName)
+    return cfgMgr:saveConfig(profileName)
+  end
+
+  function Tabs:LoadConfig(profileName)
+    return cfgMgr:loadConfig(profileName)
+  end
+
+  function Tabs:DeleteConfig(profileName)
+    return cfgMgr:deleteConfig(profileName)
+  end
+
+  function Tabs:ListConfigs()
+    return cfgMgr:listConfigs()
+  end
+
+  function Tabs:SetAutoloadConfig(profileName)
+    return cfgMgr:setAutoloadConfig(profileName)
+  end
+
+  function Tabs:ClearAutoloadConfig()
+    return cfgMgr:clearAutoloadConfig()
+  end
+
+  function Tabs:LoadAutoloadConfig()
+    return cfgMgr:loadAutoloadConfig(false)
+  end
+
+  function Tabs:ResetConfigDefaults()
+    return cfgMgr:resetConfigDefaults()
+  end
+
+  function Tabs:GetConfigRegistry()
+    return cfgMgr:getRegistry()
+  end
+
+  cfgMgr:startDeferredLifecycle()
 
   return Tabs
 end
