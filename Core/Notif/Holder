@@ -22,24 +22,32 @@ local function getSafeGuiParent()
     return lp and lp:WaitForChild("PlayerGui") or nil
 end
 
-local targetParent = getSafeGuiParent()
-if not targetParent then
-    return
-end
+-- Shared holder
+local function ensureNotificationHolder(parent, transient)
+    if not parent then return nil end
+    -- Preserve the original name for clients that already mounted Core/Notif/Holder.
+    local root = parent:FindFirstChild("STX_Nofitication")
+    if root then
+        if not transient then root:SetAttribute("DynticTransient", nil) end
+        return root
+    end
 
-local GUI = targetParent:FindFirstChild("STX_Nofitication")
-if not GUI then
-    local STX_Nofitication = Instance.new("ScreenGui")
-    local STX_NofiticationUIListLayout = Instance.new("UIListLayout")
-    STX_Nofitication.Name = "STX_Nofitication"
-    STX_Nofitication.Parent = targetParent
-    STX_Nofitication.AutoLocalize = false
-    STX_Nofitication.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    STX_Nofitication.ResetOnSpawn = false
+    root = Instance.new("ScreenGui")
+    root.Name = "STX_Nofitication"
+    root.AutoLocalize = false
+    root.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    root.ResetOnSpawn = false
+    if transient then root:SetAttribute("DynticTransient", true) end
 
-    STX_NofiticationUIListLayout.Name = "STX_NofiticationUIListLayout"
-    STX_NofiticationUIListLayout.Parent = STX_Nofitication
-    STX_NofiticationUIListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
-    STX_NofiticationUIListLayout.SortOrder = Enum.SortOrder.LayoutOrder
-    STX_NofiticationUIListLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+    local layout = Instance.new("UIListLayout")
+    layout.Name = "STX_NofiticationUIListLayout"
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+    layout.Parent = root
+    root.Parent = parent
+    return root
 end
+-- End shared holder
+
+ensureNotificationHolder(getSafeGuiParent(), false)

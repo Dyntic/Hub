@@ -2592,256 +2592,377 @@ local function CircleClick(button, input)
   tween:Play()
 end
 
-local activeWindow
-local notificationRoot
+-- Generated from UI-Library/Notif by tools/sync-notifications.cjs.
+-- Shared holder
+local function ensureNotificationHolder(parent, transient)
+    if not parent then return nil end
+    -- Preserve the original name for clients that already mounted Core/Notif/Holder.
+    local root = parent:FindFirstChild("STX_Nofitication")
+    if root then
+        if not transient then root:SetAttribute("DynticTransient", nil) end
+        return root
+    end
 
--- One stack per library. Handles, animations and timers belong to individual cards.
-local function getNotificationStack()
-  if notificationRoot and notificationRoot.Parent then
-    return notificationRoot.NotificationLayout
+    root = Instance.new("ScreenGui")
+    root.Name = "STX_Nofitication"
+    root.AutoLocalize = false
+    root.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    root.ResetOnSpawn = false
+    if transient then root:SetAttribute("DynticTransient", true) end
+
+    local layout = Instance.new("UIListLayout")
+    layout.Name = "STX_NofiticationUIListLayout"
+    layout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+    layout.Parent = root
+    root.Parent = parent
+    return root
+end
+-- End shared holder
+
+-- Shared cards
+local function createNotificationService(getNotificationGui)
+    local Notification = {}
+    local ActiveHandles = {}
+
+    local function resolveFont(name, fallback)
+        local ok, font = pcall(function()
+            return Enum.Font[name]
+        end)
+        return (ok and font) or fallback
+    end
+
+    local NotifFonts = {
+        Bold = resolveFont("BuilderSansBold", Enum.Font.SourceSansBold),
+        Medium = resolveFont("BuilderSansMedium", Enum.Font.SourceSansSemibold),
+    }
+
+    local TweenService = game:GetService("TweenService")
+    local function tween(target, duration, goals, style)
+        return TweenService:Create(target, TweenInfo.new(duration, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out), goals)
+    end
+
+    function Notification:DismissAll()
+        local handles = {}
+        for handle in pairs(ActiveHandles) do
+            table.insert(handles, handle)
+        end
+        for _, handle in ipairs(handles) do
+            if type(handle.Dismiss) == "function" then
+                pcall(handle.Dismiss, handle)
+            end
+        end
+    end
+
+    function Notification:Notify(message, options, extra)
+        local GUI = getNotificationGui()
+        if not GUI then return nil end
+        message = type(message) == "table" and message or {}
+        options = type(options) == "table" and options or {}
+        local SelectedType = string.lower(tostring(options.Type or "default"))
+        if SelectedType ~= "image" and SelectedType ~= "option" then SelectedType = "default" end
+        local title = tostring(message.Title or "")
+        local description = tostring(message.Description or "")
+        local duration = tonumber(options.Time) or 5
+        local animationTime = tonumber(options.AnimationTime) or 0.22
+        if animationTime ~= animationTime then animationTime = 0.22 end
+        animationTime = math.clamp(animationTime, 0.05, 1)
+        if duration ~= duration or duration == math.huge then duration = 5 end
+        duration = math.max(0, duration)
+
+        -- A repeated text event refreshes its existing card. Interactive prompts remain independent.
+        if SelectedType == "default" then
+            for existing, card in pairs(ActiveHandles) do
+                if card.kind == "default" and existing.Instance.Parent == GUI
+                    and card.title == title and card.description == description then
+                    card.restart(duration)
+                    return existing
+                end
+            end
+        end
+        local ambientShadow = Instance.new("ImageLabel")
+        local Window = Instance.new("Frame")
+        local Outline_A = Instance.new("Frame")
+        local WindowTitle = Instance.new("TextLabel")
+        local WindowDescription = Instance.new("TextLabel")
+
+        ambientShadow.Name = "ambientShadow"
+        ambientShadow.Parent = GUI
+        ambientShadow.AutoLocalize = false
+        ambientShadow.AnchorPoint = Vector2.new(0.5, 0.5)
+        ambientShadow.BackgroundTransparency = 1.000
+        ambientShadow.BorderSizePixel = 0
+        ambientShadow.Position = UDim2.new(0.91525954, 0, 0.936809778, 0)
+        ambientShadow.Size = UDim2.new(0, 0, 0, 0)
+        ambientShadow.Image = "rbxassetid://1316045217"
+        ambientShadow.ImageColor3 = Color3.fromRGB(0, 0, 0)
+        ambientShadow.ImageTransparency = 0.400
+        ambientShadow.ScaleType = Enum.ScaleType.Slice
+        ambientShadow.SliceCenter = Rect.new(10, 10, 118, 118)
+
+        local rawOutline = options.OutlineColor
+        local isLegacyGray = typeof(rawOutline) == "Color3"
+            and math.abs(rawOutline.R - (100 / 255)) < 0.02
+            and math.abs(rawOutline.G - (100 / 255)) < 0.02
+            and math.abs(rawOutline.B - (100 / 255)) < 0.02
+        local isLegacyBrightBlue = typeof(rawOutline) == "Color3"
+            and math.abs(rawOutline.R - (78 / 255)) < 0.02
+            and math.abs(rawOutline.G - (148 / 255)) < 0.02
+            and math.abs(rawOutline.B - (255 / 255)) < 0.02
+        local resolvedOutline = (typeof(rawOutline) == "Color3" and not isLegacyGray and not isLegacyBrightBlue)
+            and rawOutline
+            or Color3.fromRGB(79, 134, 236)
+
+        Window.Name = "Window"
+        Window.Parent = ambientShadow
+        Window.AutoLocalize = false
+        Window.BackgroundColor3 = Color3.fromRGB(11, 15, 23)
+        Window.BorderSizePixel = 0
+        Window.ClipsDescendants = true
+        Window.Position = UDim2.new(0, 5, 0, 5)
+        Window.Size = UDim2.new(0, 230, 0, 80)
+        Window.ZIndex = 2
+
+        local WindowCorner = Instance.new("UICorner")
+        WindowCorner.CornerRadius = UDim.new(0, 7)
+        WindowCorner.Parent = Window
+
+        local WindowStroke = Instance.new("UIStroke")
+        WindowStroke.Color = Color3.fromRGB(38, 48, 68)
+        WindowStroke.Thickness = 1
+        WindowStroke.Transparency = 0.22
+        WindowStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        WindowStroke.Parent = Window
+
+        Outline_A.Name = "Outline_A"
+        Outline_A.Parent = Window
+        Outline_A.AutoLocalize = false
+        Outline_A.BackgroundColor3 = resolvedOutline
+        Outline_A.BorderSizePixel = 0
+        Outline_A.Position = UDim2.new(0, 0, 0, 25)
+        Outline_A.Size = UDim2.new(0, 230, 0, 2)
+        Outline_A.ZIndex = 5
+
+        local OutlineCorner = Instance.new("UICorner")
+        OutlineCorner.CornerRadius = UDim.new(1, 0)
+        OutlineCorner.Parent = Outline_A
+
+        WindowTitle.Name = "WindowTitle"
+        WindowTitle.Parent = Window
+        WindowTitle.AutoLocalize = false
+        WindowTitle.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        WindowTitle.BackgroundTransparency = 1.000
+        WindowTitle.BorderColor3 = Color3.fromRGB(27, 42, 53)
+        WindowTitle.BorderSizePixel = 0
+        WindowTitle.Position = UDim2.new(0, 8, 0, 2)
+        WindowTitle.Size = UDim2.new(0, 222, 0, 22)
+        WindowTitle.ZIndex = 4
+        WindowTitle.Font = NotifFonts.Bold
+        WindowTitle.TextTruncate = Enum.TextTruncate.AtEnd
+        WindowTitle.Text = title
+        WindowTitle.TextColor3 = Color3.fromRGB(230, 237, 248)
+        WindowTitle.TextSize = 13.000
+        WindowTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+        WindowDescription.Name = "WindowDescription"
+        WindowDescription.Parent = Window
+        WindowDescription.AutoLocalize = false
+        WindowDescription.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+        WindowDescription.BackgroundTransparency = 1.000
+        WindowDescription.BorderColor3 = Color3.fromRGB(27, 42, 53)
+        WindowDescription.BorderSizePixel = 0
+        WindowDescription.Position = UDim2.new(0, 8, 0, 34)
+        WindowDescription.Size = UDim2.new(0, 216, 0, 40)
+        WindowDescription.ZIndex = 4
+        WindowDescription.Font = NotifFonts.Medium
+        WindowDescription.Text = description
+        WindowDescription.TextColor3 = Color3.fromRGB(150, 164, 188)
+        WindowDescription.TextSize = 13.000
+        WindowDescription.TextWrapped = true
+        WindowDescription.AutomaticSize = Enum.AutomaticSize.Y
+        WindowDescription.TextXAlignment = Enum.TextXAlignment.Left
+        WindowDescription.TextYAlignment = Enum.TextYAlignment.Top
+
+        local dismissed = false
+        local timer, countdown, opening
+        local handle = { Instance = ambientShadow }
+
+        local function stopCountdown()
+            if timer then task.cancel(timer) end
+            if countdown then countdown:Cancel() end
+            timer, countdown = nil, nil
+        end
+
+        local function release()
+            dismissed = true
+            if opening then opening:Cancel() end
+            opening = nil
+            ActiveHandles[handle] = nil
+            stopCountdown()
+        end
+        ambientShadow.Destroying:Connect(release)
+
+        function handle:Dismiss()
+            if dismissed then return false end
+            release()
+            if not ambientShadow.Parent then return false end
+            local closing = tween(ambientShadow, animationTime, { Size = UDim2.fromOffset(0, 0) })
+            closing.Completed:Once(function()
+                if not ambientShadow.Parent then return end
+                ambientShadow:Destroy()
+                if GUI.Parent and GUI:GetAttribute("DynticTransient") and #GUI:GetChildren() == 1 then
+                    GUI:Destroy()
+                end
+            end)
+            closing:Play()
+            return true
+        end
+        handle.Close = handle.Dismiss
+
+        local function restart(seconds)
+            stopCountdown()
+            Outline_A.Size = UDim2.fromOffset(230, 2)
+            if seconds > 0 then
+                countdown = tween(Outline_A, seconds, { Size = UDim2.fromOffset(0, 2) }, Enum.EasingStyle.Linear)
+                countdown:Play()
+            end
+            timer = task.delay(seconds, function()
+                timer = nil
+                handle:Dismiss()
+            end)
+        end
+        ActiveHandles[handle] = { kind = SelectedType, title = title, description = description, restart = restart }
+
+        local hasOptions = SelectedType == "option"
+        local baseHeight = hasOptions and 100 or 80
+        local function resize(animate)
+            if dismissed or not ambientShadow.Parent then return end
+            local textHeight = math.max(40, math.ceil(WindowDescription.TextBounds.Y))
+            local height = baseHeight + textHeight - 40
+            Window.Size = UDim2.fromOffset(230, height)
+            local size = UDim2.fromOffset(240, height + 10)
+            if animate then
+                opening = tween(ambientShadow, animationTime, { Size = size })
+                opening:Play()
+            else
+                if opening then opening:Cancel() end
+                opening = nil
+                ambientShadow.Size = size
+            end
+        end
+
+        if SelectedType == "image" then
+            WindowTitle.Position = UDim2.new(0, 24, 0, 2)
+            WindowTitle.Size = UDim2.fromOffset(200, 22)
+            local ImageButton = Instance.new("ImageButton")
+            ImageButton.Parent = Window
+            ImageButton.AutoLocalize = false
+            ImageButton.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+            ImageButton.BackgroundTransparency = 1.000
+            ImageButton.BorderSizePixel = 0
+            ImageButton.Position = UDim2.new(0, 4, 0, 4)
+            ImageButton.Size = UDim2.new(0, 18, 0, 18)
+            ImageButton.ZIndex = 5
+            ImageButton.AutoButtonColor = false
+            ImageButton.Image = (extra and extra.Image) or ""
+            ImageButton.ImageColor3 = (extra and extra.ImageColor) or Color3.fromRGB(255, 255, 255)
+        elseif hasOptions then
+            local Uncheck = Instance.new("ImageButton")
+            local Check = Instance.new("ImageButton")
+
+            Uncheck.Name = "Uncheck"
+            Uncheck.Parent = Window
+            Uncheck.AutoLocalize = false
+            Uncheck.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+            Uncheck.BackgroundTransparency = 1.000
+            Uncheck.BorderSizePixel = 0
+            Uncheck.Position = UDim2.new(0, 7, 1, -24)
+            Uncheck.Size = UDim2.new(0, 18, 0, 18)
+            Uncheck.ZIndex = 5
+            Uncheck.AutoButtonColor = false
+            Uncheck.Image = "http://www.roblox.com/asset/?id=6031094678"
+            Uncheck.ImageColor3 = Color3.fromRGB(212, 86, 92)
+
+            Check.Name = "Check"
+            Check.Parent = Window
+            Check.AutoLocalize = false
+            Check.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+            Check.BackgroundTransparency = 1.000
+            Check.BorderSizePixel = 0
+            Check.Position = UDim2.new(0, 28, 1, -24)
+            Check.Size = UDim2.new(0, 18, 0, 18)
+            Check.ZIndex = 5
+            Check.AutoButtonColor = false
+            Check.Image = "http://www.roblox.com/asset/?id=6031094667"
+            Check.ImageColor3 = Color3.fromRGB(74, 176, 126)
+
+            local function choose(accepted)
+                if not handle:Dismiss() then return end
+                if extra and extra.Callback then pcall(extra.Callback, accepted) end
+            end
+            Uncheck.Activated:Connect(function() choose(false) end)
+            Check.Activated:Connect(function() choose(true) end)
+        end
+
+        resize(true)
+        WindowDescription:GetPropertyChangedSignal("TextBounds"):Connect(function() resize(false) end)
+        restart(duration)
+        return handle
+    end
+
+    return Notification
+end
+-- End shared cards
+
+local activeWindow
+local notifications
+local standaloneNotifications
+local ownedNotices = setmetatable({}, { __mode = "k" })
+
+local function notificationProvider()
+  if notifications then return notifications end
+  if not standaloneNotifications then
+    standaloneNotifications = createNotificationService(function()
+      return ensureNotificationHolder(GetSafeGuiParent(), true)
+    end)
   end
-  notificationRoot = Custom:Create("ScreenGui", {
-    Name = "Dyntic_Notifications",
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-    DisplayOrder = 10
-  }, GetSafeGuiParent())
-  local layout = Custom:Create("Frame", {
-    Name = "NotificationLayout",
-    AnchorPoint = Vector2.new(1, 1),
-    Position = UDim2.new(1, -12, 1, -12),
-    Size = UDim2.new(1, -24, 1, -24),
-    BackgroundTransparency = 1
-  }, notificationRoot)
-  Custom:Create("UISizeConstraint", {
-    MaxSize = Vector2.new(320, 100000)
-  }, layout)
-  Custom:Create("UIListLayout", {
-    Padding = UDim.new(0, 10),
-    SortOrder = Enum.SortOrder.LayoutOrder,
-    VerticalAlignment = Enum.VerticalAlignment.Bottom
-  }, layout)
-  return layout
+  return standaloneNotifications
 end
 
+local function closeWindowNotices()
+  notifications = nil
+  for handle in pairs(ownedNotices) do
+    ownedNotices[handle] = nil
+    local close = handle.Dismiss or handle.Close
+    if type(close) == "function" then pcall(close, handle) end
+  end
+end
+
+-- Backward-compatible adapter. Each request goes to exactly one Core/Notif provider.
 function Dyntic_Library:SetNotification(Config)
   Config = type(Config) == "table" and Config or {}
-  local Notification = {}
-  local Title = tostring(Config[1] or Config.Title or "")
-  local Description = tostring(Config[2] or Config.Description or "")
-  local Content = tostring(Config[3] or Config.Content or "")
-  local Time = tonumber(Config[5] or Config.Time) or 0.45
-  local Delay = tonumber(Config[6] or Config.Delay) or 5
-  local NotificationLayout = getNotificationStack()
-  local NotificationFrame = Custom:Create("Frame", {
-    BackgroundColor3 = Theme.CanvasBottom,
-    BorderSizePixel = 0,
-    Size = UDim2.new(1, 0, 0, 66),
-    Name = "NotificationFrame",
-    BackgroundTransparency = 1
-  }, NotificationLayout)
-
-  local NotificationFrameReal = Custom:Create("Frame", {
-    BackgroundColor3 = Theme.DropdownBg,
-    BorderSizePixel = 0,
-    Position = UDim2.new(0, 400, 0, 0),
-    Size = UDim2.new(1, 0, 1, 0),
-    Name = "NotificationFrameReal"
-  }, NotificationFrame)
-
-  Custom:Create("UICorner", {
-    CornerRadius = UDim.new(0, 7)
-  }, NotificationFrameReal)
-
-  Custom:Create("UIStroke", {
-    Color = Theme.BorderInput,
-    Thickness = 1,
-    Transparency = 0.15,
-    ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-  }, NotificationFrameReal)
-
-  local DropShadowHolder = Custom:Create("Frame", {
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Size = UDim2.new(1, 0, 1, 0),
-    ZIndex = 0,
-    Name = "DropShadowHolder",
-    Parent = NotificationFrameReal
-  })
-
-  Custom:Create("ImageLabel", {
-    Image = "",
-    ImageColor3 = Color3.fromRGB(0, 0, 0),
-    ImageTransparency = 0.5,
-    ScaleType = Enum.ScaleType.Slice,
-    SliceCenter = Rect.new(49, 49, 450, 450),
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Position = UDim2.new(0.5, 0, 0.5, 0),
-    Size = UDim2.new(1, 47, 1, 47),
-    ZIndex = 0,
-    Name = "DropShadow",
-    Parent = DropShadowHolder
-  })
-
-  local Top = Custom:Create("Frame", {
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Size = UDim2.new(1, 0, 0, 34),
-    Name = "Top",
-    Parent = NotificationFrameReal
-  })
-
-  local TextLabel = Custom:Create("TextLabel", {
-    Font = Fonts.Bold,
-    Text = Title,
-    TextColor3 = Theme.TextPrimary,
-    TextSize = 15,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Size = UDim2.new(1, -44, 1, 0),
-    Position = UDim2.new(0, 12, 0, 0),
-    Parent = Top
-  })
-
-  TextLabel.TextTruncate = Enum.TextTruncate.AtEnd
-  local titleWidth = TextLabel.TextBounds.X
-  local okNotifBounds, notifBounds = pcall(function()
-    return TextService:GetTextSize(Title, 15, Fonts.Bold, Vector2.new(260, 34))
-  end)
-  if okNotifBounds and notifBounds then
-    titleWidth = notifBounds.X
+  local title = tostring(Config[1] or Config.Title or "")
+  local description = tostring(Config[2] or Config.Description or "")
+  local content = tostring(Config[3] or Config.Content or "")
+  if description == "" then
+    description = content
+  elseif content ~= "" and description ~= content then
+    description ..= "\n" .. content
   end
 
-  local subtitle = Custom:Create("TextLabel", {
-    Font = Fonts.Bold,
-    Text = Description,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    TextColor3 = Theme.Accent,
-    TextSize = 14,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Size = UDim2.new(1, -(titleWidth + 54), 1, 0),
-    Position = UDim2.new(0, titleWidth + 18, 0, 0),
-    Parent = Top
+  local provider = notificationProvider()
+  local ok, handle = pcall(provider.Notify, provider, {
+    Title = title,
+    Description = description
+  }, {
+    Type = "default",
+    Time = tonumber(Config[6] or Config.Delay) or 5,
+    AnimationTime = tonumber(Config[5] or Config.Time)
   })
-
-  local function layoutHeading()
-    local available = math.max(0, Top.AbsoluteSize.X - 54)
-    local width = math.min(titleWidth + 2, Description == "" and available or available * 0.65)
-    TextLabel.Size = UDim2.new(0, width, 1, 0)
-    subtitle.Position = UDim2.new(0, width + 18, 0, 0)
-    subtitle.Size = UDim2.new(0, available - width, 1, 0)
-  end
-  Top:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutHeading)
-  layoutHeading()
-
-  local Close = Custom:Create("TextButton", {
-    Text = "",
-    AutoButtonColor = false,
-    AnchorPoint = Vector2.new(1, 0.5),
-    BackgroundColor3 = Theme.SurfaceRaised,
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Position = UDim2.new(1, -6, 0.5, 0),
-    Size = UDim2.new(0, 24, 0, 24),
-    Name = "Close",
-    Parent = Top
-  })
-  Custom:Create("UICorner", { CornerRadius = UDim.new(0, 5) }, Close)
-  local CloseNotifIcon = Custom:Create("ImageLabel", {
-    Image = "rbxassetid://10747384394",
-    ImageColor3 = Theme.TextSecondary,
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    Position = UDim2.new(0.5, 0, 0.5, 0),
-    Size = UDim2.new(0, 13, 0, 13),
-    BackgroundTransparency = 1,
-  }, Close)
-  Close.MouseEnter:Connect(function()
-    TweenService:Create(Close, TweenInfo.new(0.14), { BackgroundTransparency = 0.15 }):Play()
-    TweenService:Create(CloseNotifIcon, TweenInfo.new(0.14), { ImageColor3 = Theme.TextPrimary }):Play()
-  end)
-  Close.MouseLeave:Connect(function()
-    TweenService:Create(Close, TweenInfo.new(0.14), { BackgroundTransparency = 1 }):Play()
-    TweenService:Create(CloseNotifIcon, TweenInfo.new(0.14), { ImageColor3 = Theme.TextSecondary }):Play()
-  end)
-
-  local TextLabel2 = Custom:Create("TextLabel", {
-    Font = Fonts.Medium,
-    TextSize = 13,
-    Text = Content,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextYAlignment = Enum.TextYAlignment.Top,
-    BackgroundTransparency = 1,
-    TextColor3 = Theme.TextSecondary,
-    BorderSizePixel = 0,
-    Position = UDim2.new(0, 12, 0, 28),
-    Size = UDim2.new(1, -24, 0, 14),
-    Parent = NotificationFrameReal
-  })
-
-  TextLabel2.TextWrapped = true
-  TextLabel2.AutomaticSize = Enum.AutomaticSize.Y
-  local function resizeNotification()
-    if NotificationFrame.Parent then
-      NotificationFrame.Size = UDim2.new(1, 0, 0, math.max(66, math.ceil(TextLabel2.AbsoluteSize.Y) + 42))
-    end
-  end
-  TextLabel2:GetPropertyChangedSignal("AbsoluteSize"):Connect(resizeNotification)
-  resizeNotification()
-
-  local closing = false
-  local timer
-  local function stopTimer()
-    if timer then
-      task.cancel(timer)
-      timer = nil
-    end
-  end
-  NotificationFrame.Destroying:Connect(stopTimer)
-
-  function Notification:Close()
-    if closing or not NotificationFrame.Parent then return false end
-    closing = true
-    stopTimer()
-    local tween = TweenService:Create(
-      NotificationFrameReal,
-      TweenInfo.new(math.max(0.22, Time * 0.55), Enum.EasingStyle.Quint, Enum.EasingDirection.In),
-      { Position = UDim2.new(0, 400, 0, 0) }
-    )
-    tween.Completed:Once(function()
-      if NotificationFrame.Parent then
-        NotificationFrame:Destroy()
-        -- Only the UIListLayout remains after the final card closes.
-        if notificationRoot and NotificationLayout.Parent == notificationRoot
-          and #NotificationLayout:GetChildren() == 1 then
-          notificationRoot:Destroy()
-          notificationRoot = nil
-        end
-      end
-    end)
-    tween:Play()
-    return true
-  end
-
-  Close.Activated:Connect(function()
-    Notification:Close()
-  end)
-
-  local enterDur = math.max(0.24, Time * 0.6)
-  TweenService:Create(
-    NotificationFrameReal,
-    TweenInfo.new(enterDur, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
-    { Position = UDim2.new(0, 0, 0, 0) }
-  ):Play()
-  timer = task.delay(math.max(0, Delay), function()
-    timer = nil
-    Notification:Close()
-  end)
-
-  return Notification
+  if not ok or type(handle) ~= "table" then return nil end
+  ownedNotices[handle] = true
+  return handle
 end
 
 local ConfigManagerModule = {}
@@ -4196,6 +4317,10 @@ function Dyntic_Library:CreateWindow(Config)
   if activeWindow then
     activeWindow:Destroy()
   end
+  local provider = Config.Notifications
+  if type(provider) == "table" and type(provider.Notify) == "function" then
+    notifications = provider
+  end
   local Tabs = {}
   local cfgMgr
   local destroyed = false
@@ -5278,10 +5403,7 @@ function Dyntic_Library:CreateWindow(Config)
       table.clear(dynticUiLogoCallbacks)
       activeWindow = nil
       Dyntic_Library.Unloaded = true
-      if notificationRoot then
-        notificationRoot:Destroy()
-        notificationRoot = nil
-      end
+      closeWindowNotices()
     end
     if Open_Close.Parent then Open_Close.Parent:Destroy() end
     if activeWindowTween then
@@ -5687,7 +5809,6 @@ function Dyntic_Library:CreateWindow(Config)
         Title = nTitle,
         Description = nDesc,
         Content = nContent,
-        Time = 0.4,
         Delay = nDelay or 3.5
       })
     end,
