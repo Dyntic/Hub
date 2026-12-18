@@ -1,5 +1,5 @@
 return {
-    isKeylessMode = false,
+    isKeylessMode = true,
 
     statsEnabled = true,
     statsEndpoint = "https://dyntic-stats-worker.dyntic.workers.dev",
