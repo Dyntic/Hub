@@ -7,7 +7,7 @@ return {
     keySystem = {
         [120219252362013] = "ThrowFoodForAnimals",
         [114326934417838] = "BreakAndStealAnEgg",
-        [134649509355224] = "SnipeForAnimals",
+        [86473586185495] = "ChopATreeAndGrowAnEgg",
     },
 
     keyless = {
@@ -22,5 +22,6 @@ return {
         [126244816328678] = "DIG",
         [2413927524] = "TheRakeRemastered",
         [6447798030] = "FunkyFriday",
+        [134649509355224] = "SnipeForAnimals",
     },
 }
