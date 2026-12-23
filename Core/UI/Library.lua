@@ -4349,50 +4349,56 @@ function Dyntic_Library:CreateWindow(Config)
     local viewport = DynticUiGui.AbsoluteSize
     local camera = workspace.CurrentCamera
     if (viewport.X <= 0 or viewport.Y <= 0) and camera then viewport = camera.ViewportSize end
-    return fitWindow(viewport, requestedSize, TabWidth)
+    local size, scale = fitWindow(viewport, requestedSize, TabWidth)
+    local height = math.max(1, math.round(size.Y.Scale * viewport.Y + size.Y.Offset))
+    return size, scale, height
   end
-  local SizeUi, targetWindowScale = measureWindow()
+  local SizeUi, targetWindowScale, windowHeight = measureWindow()
+
+  local function reduceMotion()
+    if Config.ReducedMotion == true then return true end
+    local ok, enabled = pcall(function()
+      return game:GetService("GuiService").ReducedMotionEnabled
+    end)
+    return ok and enabled == true
+  end
 
   local DropShadowHolder = Custom:Create("Frame", {
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
     Size = SizeUi,
+    Visible = false,
     ZIndex = 0,
     Name = "DropShadowHolder",
     AnchorPoint = Vector2.new(0.5, 0.5),
     Position = UDim2.new(0.5, 0, 0.5, 0)
   }, DynticUiGui)
   local MainScale = Custom:Create("UIScale", {
-    Scale = targetWindowScale * 0.94
+    Scale = targetWindowScale
   }, DropShadowHolder)
 
-  local initTweenInfo = TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-  local initTween = TweenService:Create(MainScale, initTweenInfo, { Scale = targetWindowScale })
-
-  local DropShadow = Custom:Create("ImageLabel", {
-    Image = "",
-    ImageColor3 = Theme.CanvasBottom,
-    ImageTransparency = 0.5,
-    ScaleType = Enum.ScaleType.Slice,
-    SliceCenter = Rect.new(49, 49, 450, 450),
-    AnchorPoint = Vector2.new(0.5, 0.5),
+  -- Reveal a fixed-size surface. Only this clip moves, so text wrapping and
+  -- scroll ranges stay independent of animation progress. Leave room for the stroke.
+  local folded = { Position = UDim2.fromOffset(-2, -10), Size = UDim2.new(1, 4, 0, 0) }
+  local expanded = { Position = UDim2.fromOffset(-2, -2), Size = UDim2.new(1, 4, 1, 4) }
+  local windowClip = Custom:Create("Frame", {
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
-    Position = UDim2.new(0.5, 0, 0.5, 0),
-    Size = UDim2.fromScale(1, 1),
+    ClipsDescendants = true,
+    Position = folded.Position,
+    Size = folded.Size,
     ZIndex = 0,
     Name = "DropShadow"
   }, DropShadowHolder)
 
   local Main = Custom:Create("Frame", {
-    AnchorPoint = Vector2.new(0.5, 0.5),
     BackgroundColor3 = Color3.fromRGB(255, 255, 255),
     BackgroundTransparency = 0.02,
     BorderSizePixel = 0,
-    Position = UDim2.new(0.5, 0, 0.5, 0),
-    Size = UDim2.fromScale(1, 1),
+    Position = UDim2.fromOffset(2, 2),
+    Size = UDim2.new(1, -4, 0, windowHeight),
     Name = "Main"
-  }, DropShadow)
+  }, windowClip)
 
   Custom:Create("UICorner", {
     CornerRadius = UDim.new(0, 8)
@@ -4682,6 +4688,9 @@ function Dyntic_Library:CreateWindow(Config)
       return
     end
 
+    local previous = tabEntries[activeTabOrder]
+    if previous == target and not instant then return end
+    instant = instant or reduceMotion()
     activeTabOrder = targetOrder
     NameTab.Text = target.name
 
@@ -4696,7 +4705,7 @@ function Dyntic_Library:CreateWindow(Config)
       local targetTextColor = isSelected and Theme.TextBright or Theme.TextTabIdle
       local targetIconColor = isSelected and Theme.AccentSoft or Theme.TextTabIdle
 
-      if instant then
+      if instant or (not isSelected and entry ~= previous) then
         entry.tab.BackgroundColor3 = targetBg
         entry.tab.BackgroundTransparency = targetBgT
         entry.nameLabel.TextColor3 = targetTextColor
@@ -4710,6 +4719,15 @@ function Dyntic_Library:CreateWindow(Config)
         t1:Play()
         t2:Play()
         t3:Play()
+        if isSelected and previous then
+          local direction = target.visualIndex > previous.visualIndex and 1 or -1
+          entry.page.Position = UDim2.fromOffset(0, 6 * direction)
+          local slide = TweenService:Create(entry.page,
+            TweenInfo.new(0.16, Enum.EasingStyle.Cubic, Enum.EasingDirection.Out),
+            { Position = UDim2.fromOffset(0, 0) })
+          table.insert(entry.tweens, slide)
+          slide:Play()
+        end
       end
     end
 
@@ -4765,8 +4783,8 @@ function Dyntic_Library:CreateWindow(Config)
 
   local function RecalcTabHeight()
     if type(CountTab) ~= "number" or CountTab <= 0 then return end
-    local currentScale = MainScale and MainScale.Scale or targetWindowScale
-    if not DropShadowHolder.Visible or currentScale < (targetWindowScale * 0.96) then return end
+    if not DropShadowHolder.Visible then return end
+    local currentScale = MainScale.Scale
 
     local available = math.floor((ScrollTab.AbsoluteSize.Y / currentScale) + 0.5)
     if not available or available <= 0 then return end
@@ -4860,12 +4878,11 @@ function Dyntic_Library:CreateWindow(Config)
     return math.max(140, layersW - 10)
   end
 
-  local isWindowOpen = true
+  local isWindowOpen = false
   local isRestoringScroll = false
-  local activeWindowTween = initTween
-  local windowAnimConn = nil
-  local windowAnimToken = 0
-  local postOpenConn = nil
+  local activeWindowTween = nil
+  local restoreConn = nil
+  local pendingText = {}
   local tabReflowConn = nil
   local viewportConn = nil
   local globalReflowQueued = false
@@ -4875,14 +4892,10 @@ function Dyntic_Library:CreateWindow(Config)
   local allDropdownOptions = {}
 
   local function getReadyScale()
-    if destroyed or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
+    if destroyed or not isWindowOpen or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
       return nil
     end
-    local currentScale = MainScale and MainScale.Scale or targetWindowScale
-    if currentScale < (targetWindowScale * 0.96) then
-      return nil
-    end
-    return currentScale
+    return MainScale.Scale
   end
 
   local function bindItemResize(itemFrame, titleLabel, contentLabel, opts)
@@ -4929,7 +4942,7 @@ function Dyntic_Library:CreateWindow(Config)
       if not itemFrame or not itemFrame.Parent or not itemFrame.Visible then
         return false
       end
-      if not DropShadowHolder or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
+      if not isWindowOpen or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
         return false
       end
       if opts.tabPage and not opts.tabPage.Visible then
@@ -5107,7 +5120,7 @@ function Dyntic_Library:CreateWindow(Config)
       table.insert(opts.sectionRecord.items, itemRecord)
     end
 
-    -- Perform safe initial sizing (uses estimated width if window is still opening, stays dirty until settled)
+    -- Hidden cards use estimated width until their page can be measured.
     apply(true, true)
 
     -- Height changes are produced by this layout pass. Only a width change
@@ -5137,6 +5150,8 @@ function Dyntic_Library:CreateWindow(Config)
     end)
 
     itemFrame.Destroying:Connect(function()
+      pendingText[titleLabel] = nil
+      pendingText[contentLabel] = nil
       itemRecord.refresh = nil
       removeFromList(allCardItems, itemRecord)
       if tabEntry and tabEntry.items then
@@ -5160,18 +5175,10 @@ function Dyntic_Library:CreateWindow(Config)
   end
 
   local function captureScrollState(scrollFrame, entry)
-    local currentScale = MainScale and MainScale.Scale or targetWindowScale
-    if not scrollFrame.Visible or not isWindowOpen or isRestoringScroll or not DropShadowHolder.Visible or currentScale < (targetWindowScale * 0.98) then
+    if not scrollFrame.Visible or not isWindowOpen or isRestoringScroll or not DropShadowHolder.Visible then
       return
     end
-    local pos = scrollFrame.CanvasPosition
-    local maxScroll = getMaxScroll(scrollFrame)
-    if currentScale ~= 1 and currentScale > 0 then
-      pos = pos / currentScale
-      maxScroll = maxScroll / currentScale
-    end
-    entry.pos = pos
-    entry.maxScroll = maxScroll
+    entry.pos = scrollFrame.CanvasPosition / MainScale.Scale
   end
 
   local function snapshotAllScrollStates()
@@ -5205,14 +5212,12 @@ function Dyntic_Library:CreateWindow(Config)
       return
     end
     local force = opts and opts.force == true
-    local preOpenFallback = opts and opts.preOpenFallback == true
-    local instantSections = (opts == nil) or (opts.instantSections ~= false)
 
     local touchedSections = {}
     for _, itemRec in ipairs(entry.items) do
       if itemRec.frame and itemRec.frame.Parent then
         if force or itemRec.dirty then
-          local changed = itemRec.refresh(preOpenFallback, true)
+          local changed = itemRec.refresh(false, true)
           if (changed or itemRec.dirty) and itemRec.sectionRecord then
             touchedSections[itemRec.sectionRecord] = true
           end
@@ -5225,7 +5230,7 @@ function Dyntic_Library:CreateWindow(Config)
         if force or secRec.dirty or touchedSections[secRec] then
           secRec.dirty = false
           if secRec.isOpen() then
-            secRec.update(not instantSections, true)
+            secRec.update(false, true)
           end
         end
       end
@@ -5249,11 +5254,12 @@ function Dyntic_Library:CreateWindow(Config)
     refreshVisibleScrollFrames()
   end
 
-  local function stopPostOpenReflow()
-    if postOpenConn then
-      postOpenConn:Disconnect()
-      postOpenConn = nil
+  local function stopScrollRestore()
+    if restoreConn then
+      restoreConn:Disconnect()
+      restoreConn = nil
     end
+    isRestoringScroll = false
   end
 
   local function stopTabReflow()
@@ -5268,68 +5274,21 @@ function Dyntic_Library:CreateWindow(Config)
     if not isWindowOpen or not DropShadowHolder or not DropShadowHolder.Parent or not DropShadowHolder.Visible then
       return
     end
-    if getReadyScale() then
-      reflowTab(targetOrder, { force = false, instantSections = true })
-    end
-    local framesLeft = 2
-    tabReflowConn = RunService.RenderStepped:Connect(function()
-      if not DropShadowHolder or not DropShadowHolder.Parent or activeTabOrder ~= targetOrder then
-        stopTabReflow()
-        return
-      end
-      if not isWindowOpen or not DropShadowHolder.Visible then
-        stopTabReflow()
-        return
-      end
-      local scale = getReadyScale()
-      if not scale then
-        return
-      end
-      framesLeft -= 1
-      reflowTab(targetOrder, { force = (framesLeft == 1), instantSections = true })
-      if framesLeft <= 0 then
-        stopTabReflow()
+    reflowTab(targetOrder)
+    tabReflowConn = RunService.RenderStepped:Once(function()
+      tabReflowConn = nil
+      if getReadyScale() and activeTabOrder == targetOrder then
+        reflowTab(targetOrder)
       end
     end)
   end
 
   scheduleTabReflowRef = scheduleTabReflow
 
-  local function applyProportionalScroll()
-    local wasRestoring = isRestoringScroll
-    isRestoringScroll = true
-    local currentScale = MainScale and MainScale.Scale or 1
-    for scrollFrame, entry in pairs(trackedScrollFrames) do
-      if scrollFrame and scrollFrame.Parent and scrollFrame.Visible then
-        local savedPos = entry.pos
-        if savedPos.X > 0 or savedPos.Y > 0 then
-          local curMax = getMaxScroll(scrollFrame)
-          local targetX = 0
-          local targetY = 0
-          if entry.maxScroll.X > 0 then
-            targetX = (savedPos.X / entry.maxScroll.X) * curMax.X
-          elseif savedPos.X > 0 and currentScale > 0 then
-            targetX = savedPos.X * currentScale
-          end
-          if entry.maxScroll.Y > 0 then
-            targetY = (savedPos.Y / entry.maxScroll.Y) * curMax.Y
-          elseif savedPos.Y > 0 and currentScale > 0 then
-            targetY = savedPos.Y * currentScale
-          end
-          scrollFrame.CanvasPosition = Vector2.new(
-            math.clamp(targetX, 0, curMax.X),
-            math.clamp(targetY, 0, curMax.Y)
-          )
-        end
-      end
-    end
-    isRestoringScroll = wasRestoring
-  end
-
   local function applyExactScroll()
     local wasRestoring = isRestoringScroll
     isRestoringScroll = true
-    local currentScale = MainScale and MainScale.Scale or targetWindowScale
+    local currentScale = MainScale.Scale
     for scrollFrame, entry in pairs(trackedScrollFrames) do
       if scrollFrame and scrollFrame.Parent and scrollFrame.Visible then
         local desiredPos = entry.pos
@@ -5341,7 +5300,8 @@ function Dyntic_Library:CreateWindow(Config)
           math.clamp(desiredPos.X, 0, curMax.X),
           math.clamp(desiredPos.Y, 0, curMax.Y)
         )
-        if scrollFrame.CanvasPosition ~= clamped then
+        local current = scrollFrame.CanvasPosition
+        if current.X ~= clamped.X or current.Y ~= clamped.Y then
           scrollFrame.CanvasPosition = clamped
         end
       end
@@ -5349,30 +5309,9 @@ function Dyntic_Library:CreateWindow(Config)
     isRestoringScroll = wasRestoring
   end
 
-  local function stopWindowAnimTracking()
-    if windowAnimConn then
-      windowAnimConn:Disconnect()
-      windowAnimConn = nil
-    end
-  end
-
-  local function startWindowAnimTracking()
-    stopWindowAnimTracking()
-    windowAnimConn = RunService.RenderStepped:Connect(function()
-      if not DropShadowHolder or not DropShadowHolder.Parent then
-        stopWindowAnimTracking()
-        return
-      end
-      if not DropShadowHolder.Visible then return end
-      applyProportionalScroll()
-    end)
-  end
-
   local function registerScrollFrame(scrollFrame, refreshFn)
     local entry = {
-      frame = scrollFrame,
-      pos = scrollFrame.CanvasPosition,
-      maxScroll = getMaxScroll(scrollFrame),
+      pos = scrollFrame.CanvasPosition / MainScale.Scale,
       refreshFn = refreshFn
     }
     trackedScrollFrames[scrollFrame] = entry
@@ -5390,7 +5329,6 @@ function Dyntic_Library:CreateWindow(Config)
     local entry = trackedScrollFrames[scrollFrame]
     if entry then
       entry.pos = Vector2.new(0, 0)
-      entry.maxScroll = Vector2.new(0, 0)
     end
   end
 
@@ -5398,7 +5336,7 @@ function Dyntic_Library:CreateWindow(Config)
     if destroyed then return end
     destroyed = true
     if windowShortcut then windowShortcut.cancel() end
-    windowAnimToken += 1
+    table.clear(pendingText)
     if activeWindow == Tabs then
       table.clear(dynticUiLogoCallbacks)
       activeWindow = nil
@@ -5418,8 +5356,7 @@ function Dyntic_Library:CreateWindow(Config)
     if cfgMgr then
       cfgMgr:destroy()
     end
-    stopWindowAnimTracking()
-    stopPostOpenReflow()
+    stopScrollRestore()
     stopTabReflow()
     if viewportConn then
       pcall(function()
@@ -5459,20 +5396,28 @@ function Dyntic_Library:CreateWindow(Config)
     task.defer(function()
       globalReflowQueued = false
       if destroyed or not DynticUiGui.Parent then return end
-      local size, scale = measureWindow()
-      local resizing = size ~= SizeUi or scale ~= targetWindowScale
+      local size, scale, height = measureWindow()
+      local resizing = size ~= SizeUi or scale ~= targetWindowScale or height ~= windowHeight
         or size.X.Scale ~= 0 or size.Y.Scale ~= 0
-      local live = isWindowOpen and DropShadowHolder.Visible and not activeWindowTween
-      if resizing and live then snapshotAllScrollStates() end
-      SizeUi, targetWindowScale = size, scale
       if resizing then
+        local live = isWindowOpen and DropShadowHolder.Visible
+        local restoreNow = live and not isRestoringScroll
+        if restoreNow then
+          snapshotAllScrollStates()
+          isRestoringScroll = true
+        end
+        SizeUi, targetWindowScale, windowHeight = size, scale, height
         markAllItemsDirty()
         DropShadowHolder.Size = size
+        MainScale.Scale = scale
+        Main.Size = UDim2.new(1, -4, 0, height)
         if live then
-          MainScale.Scale = scale
           RecalcTabHeight()
-          reflowAllVisible({ force = true, instantSections = true })
-          applyExactScroll()
+          reflowAllVisible({ force = true })
+          if restoreNow then
+            applyExactScroll()
+            isRestoringScroll = false
+          end
         end
       end
       constrainPosition(DropShadowHolder, DropShadowHolder.Position)
@@ -5495,139 +5440,100 @@ function Dyntic_Library:CreateWindow(Config)
   ScrollTab.ChildRemoved:Connect(UpdateSize)
   ScrollTab:GetPropertyChangedSignal("AbsoluteSize"):Connect(RecalcTabHeight)
   registerScrollFrame(ScrollTab, UpdateSize)
-  initTween.Completed:Once(function(state)
-    if destroyed then return end
-    if activeWindowTween == initTween then
-      activeWindowTween = nil
-    end
-    if state == Enum.PlaybackState.Completed and isWindowOpen and DropShadowHolder.Visible then
-      MainScale.Scale = targetWindowScale
-      constrainPosition(DropShadowHolder, DropShadowHolder.Position)
-      RecalcTabHeight()
-      reflowAllVisible({ force = true, instantSections = true })
-      local initToken = windowAnimToken
-      stopPostOpenReflow()
-      local settleFrames = 2
-      postOpenConn = RunService.RenderStepped:Connect(function()
-        if not DropShadowHolder or not DropShadowHolder.Parent or windowAnimToken ~= initToken then
-          stopPostOpenReflow()
-          return
-        end
-        if not isWindowOpen or activeWindowTween ~= nil then
-          stopPostOpenReflow()
-          return
-        end
-        settleFrames -= 1
-        RecalcTabHeight()
-        reflowAllVisible({ force = (settleFrames == 1), instantSections = true })
-        if settleFrames <= 0 then
-          stopPostOpenReflow()
-        end
-      end)
-    end
-  end)
 
-  local function closeWindow()
-    if windowShortcut then windowShortcut.cancel() end
-    if not isWindowOpen and not DropShadowHolder.Visible then return end
-    windowAnimToken += 1
-    local myToken = windowAnimToken
-    stopPostOpenReflow()
-    stopTabReflow()
-    if closeDropdownRef then
-      closeDropdownRef()
+  -- Keep only the last value per label while the panel moves or is hidden.
+  -- A partial Set never erases a pending update to the other label.
+  local function setLiveText(label, value)
+    if value == nil or not label.Parent then return end
+    local text = tostring(value)
+    if not isWindowOpen or activeWindowTween then
+      pendingText[label] = if text ~= label.Text then text else nil
+    elseif text ~= label.Text then
+      label.Text = text
     end
-    if isWindowOpen then
-      snapshotAllScrollStates()
-    end
-    isWindowOpen = false
-    isRestoringScroll = true
-    if activeWindowTween then
-      pcall(function()
-        activeWindowTween:Cancel()
-      end)
-      activeWindowTween = nil
-    end
-    local tweenInfo = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
-    local closeTween = TweenService:Create(MainScale, tweenInfo, { Scale = targetWindowScale * 0.94 })
-    activeWindowTween = closeTween
-    startWindowAnimTracking()
-    closeTween:Play()
-    closeTween.Completed:Once(function(state)
-      if activeWindowTween ~= closeTween or windowAnimToken ~= myToken then return end
-      activeWindowTween = nil
-      stopWindowAnimTracking()
-      if state ~= Enum.PlaybackState.Completed then return end
-      DropShadowHolder.Visible = false
-      isRestoringScroll = false
-      if not Open_Close.Visible then Open_Close.Visible = true end
-      constrainPosition(Open_Close, Open_Close.Position)
-    end)
   end
 
-  local function openWindow()
-    if isWindowOpen and DropShadowHolder.Visible then return end
-    windowAnimToken += 1
-    local myToken = windowAnimToken
-    stopPostOpenReflow()
-    stopTabReflow()
-    isWindowOpen = true
-    isRestoringScroll = true
-    if activeWindowTween then
-      pcall(function()
-        activeWindowTween:Cancel()
-      end)
-      activeWindowTween = nil
+  local function flushLiveText()
+    for label, text in pairs(pendingText) do
+      pendingText[label] = nil
+      if label.Parent and label.Text ~= text then label.Text = text end
     end
-    SizeUi, targetWindowScale = measureWindow()
-    DropShadowHolder.Size = SizeUi
-    MainScale.Scale = targetWindowScale * 0.94
-    DropShadowHolder.Visible = true
-    selectTab(activeTabOrder, true, true)
-    reflowTab(activeTabOrder, { force = false, preOpenFallback = true, instantSections = true })
-    local tweenInfo = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-    local openTween = TweenService:Create(MainScale, tweenInfo, { Scale = targetWindowScale })
-    activeWindowTween = openTween
-    startWindowAnimTracking()
-    openTween:Play()
-    openTween.Completed:Once(function(state)
-      if activeWindowTween ~= openTween or windowAnimToken ~= myToken then return end
+  end
+
+  local function setWindowOpen(open)
+    if destroyed or isWindowOpen == open then return end
+    if not open then
+      if windowShortcut then windowShortcut.cancel() end
+      if closeDropdownRef then closeDropdownRef() end
+      snapshotAllScrollStates()
+    end
+    stopScrollRestore()
+    stopTabReflow()
+    isWindowOpen = open
+    if activeWindowTween then
+      local previous = activeWindowTween
       activeWindowTween = nil
-      stopWindowAnimTracking()
-      if state ~= Enum.PlaybackState.Completed then return end
-      MainScale.Scale = targetWindowScale
-      constrainPosition(DropShadowHolder, DropShadowHolder.Position)
-      selectTab(activeTabOrder, true, true)
-      RecalcTabHeight()
-      reflowAllVisible({ force = true, instantSections = true })
-      applyExactScroll()
-      stopPostOpenReflow()
-      local settleFrames = 2
-      postOpenConn = RunService.RenderStepped:Connect(function()
-        if not DropShadowHolder or not DropShadowHolder.Parent or windowAnimToken ~= myToken then
-          stopPostOpenReflow()
-          return
-        end
-        if not isWindowOpen or activeWindowTween ~= nil then
-          stopPostOpenReflow()
-          return
-        end
-        settleFrames -= 1
+      previous:Cancel()
+    end
+
+    if open then
+      -- Closing can be reversed after a resize, before the holder was hidden.
+      isRestoringScroll = CountTab > 0
+      if not DropShadowHolder.Visible then
+        Open_Close.Visible = false
+        flushLiveText()
+        DropShadowHolder.Visible = true
+        constrainPosition(DropShadowHolder, DropShadowHolder.Position)
         RecalcTabHeight()
-        reflowAllVisible({ force = (settleFrames == 1), instantSections = true })
-        applyExactScroll()
-        if settleFrames <= 0 then
-          stopPostOpenReflow()
+        reflowAllVisible()
+      end
+      if isRestoringScroll then
+        -- Wait for the visible canvas to report its current bounds just once.
+        restoreConn = RunService.RenderStepped:Once(function()
+          restoreConn = nil
+          if destroyed or not isWindowOpen then return end
+          reflowTab(activeTabOrder)
+          applyExactScroll()
           isRestoringScroll = false
-        end
-      end)
+        end)
+      end
+    end
+
+    local function finish()
+      if open then
+        flushLiveText()
+      else
+        DropShadowHolder.Visible = false
+        constrainPosition(Open_Close, Open_Close.Position)
+        Open_Close.Visible = true
+      end
+    end
+
+    -- An interruption starts from the current clip, without replaying the intro.
+    local goal = open and expanded or folded
+    local distance = math.abs(goal.Size.Y.Scale - windowClip.Size.Y.Scale)
+    if reduceMotion() or distance < 0.005 then
+      windowClip.Position = goal.Position
+      windowClip.Size = goal.Size
+      finish()
+      return
+    end
+    local info = if open
+      then TweenInfo.new(0.24 * math.sqrt(distance), Enum.EasingStyle.Cubic, Enum.EasingDirection.Out)
+      else TweenInfo.new(0.16 * math.sqrt(distance), Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+    local tween = TweenService:Create(windowClip, info, goal)
+    activeWindowTween = tween
+    tween.Completed:Once(function(state)
+      if destroyed or activeWindowTween ~= tween then return end
+      activeWindowTween = nil
+      if state == Enum.PlaybackState.Completed then finish() end
     end)
-    if Open_Close.Visible then Open_Close.Visible = false end
+    tween:Play()
   end
 
   Min.Activated:Connect(function(input)
     CircleClick(Min, input)
-    closeWindow()
+    setWindowOpen(false)
   end)
 
   trackWindowConn(Open_Close.Activated:Connect(function()
@@ -5635,7 +5541,7 @@ function Dyntic_Library:CreateWindow(Config)
       Open_Close:SetAttribute("WasDragged", false)
       return
     end
-    openWindow()
+    setWindowOpen(true)
   end))
 
   local ConfirmationOverlay, closeUIAndModal = bindCloseDialog(Main, Close, function()
@@ -6207,6 +6113,8 @@ function Dyntic_Library:CreateWindow(Config)
         if not Section or not Section.Parent then
           return
         end
+        animate = animate and not reduceMotion()
+        sectionAnimCount += 1
         cancelTweens(activeSectionTweens)
         sectionAnimating = false
 
@@ -6220,7 +6128,6 @@ function Dyntic_Library:CreateWindow(Config)
             local t3 = TweenService:Create(SectionAdd, secTween, { Size = UDim2.new(1, 0, 0, 0) })
             local t4 = TweenService:Create(SectionDecideFrame, secTween, { Size = UDim2.new(0, 0, 0, 1) })
             activeSectionTweens = { t1, t2, t3, t4 }
-            sectionAnimCount += 1
             local myAnim = sectionAnimCount
             t2.Completed:Once(function()
               if not destroyed and sectionAnimCount == myAnim then
@@ -6255,7 +6162,6 @@ function Dyntic_Library:CreateWindow(Config)
           local t3 = TweenService:Create(SectionAdd, secTween, { Size = UDim2.new(1, 0, 0, addH) })
           local t4 = TweenService:Create(SectionDecideFrame, secTween, { Size = UDim2.new(1, 0, 0, 1) })
           activeSectionTweens = { t1, t2, t3, t4 }
-          sectionAnimCount += 1
           local myAnim = sectionAnimCount
           t2.Completed:Once(function(state)
             if not destroyed and sectionAnimCount == myAnim then
@@ -6460,17 +6366,13 @@ function Dyntic_Library:CreateWindow(Config)
         })
 
         function SettingFuncs:Set(NewConfig)
-          if type(NewConfig) ~= "table" or not Paragraph.Parent then return end
+          if destroyed or type(NewConfig) ~= "table" or not Paragraph.Parent then return end
           local newTitle = NewConfig[1]
           if newTitle == nil then newTitle = NewConfig.Title end
           local newContent = NewConfig[2]
           if newContent == nil then newContent = NewConfig.Content end
-          if newTitle ~= nil and tostring(newTitle) ~= ParagraphTitle.Text then
-            ParagraphTitle.Text = tostring(newTitle)
-          end
-          if newContent ~= nil and tostring(newContent) ~= ParagraphContent.Text then
-            ParagraphContent.Text = tostring(newContent)
-          end
+          setLiveText(ParagraphTitle, newTitle)
+          setLiveText(ParagraphContent, newContent)
         end
 
         ItemCount += 1
@@ -6518,11 +6420,15 @@ function Dyntic_Library:CreateWindow(Config)
           ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
         }, Seperator)
 
+        Seperator.Destroying:Connect(function()
+          pendingText[SeperatorTitle] = nil
+        end)
+
         function Sep_Funcs:Set(Config)
-          if destroyed then return end
+          if destroyed or not Seperator.Parent then return end
           local Title = Config[1] or Config.Title or ""
 
-          SeperatorTitle.Text = Title
+          setLiveText(SeperatorTitle, Title)
         end
 
         ItemCount += 1
@@ -7838,11 +7744,7 @@ function Dyntic_Library:CreateWindow(Config)
 
   function Tabs:ToggleUI()
     if destroyed then return end
-    if isWindowOpen then
-      closeWindow()
-    else
-      openWindow()
-    end
+    setWindowOpen(not isWindowOpen)
   end
 
   function Tabs:MarkUIReady()
@@ -7887,7 +7789,7 @@ function Dyntic_Library:CreateWindow(Config)
 
   activeWindow = Tabs
   Dyntic_Library.Unloaded = false
-  initTween:Play()
+  setWindowOpen(true)
   return Tabs
 end
 
